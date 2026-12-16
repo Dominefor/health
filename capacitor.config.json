@@ -1,0 +1,10 @@
+{
+  "appId": "com.care.medtracker",
+  "appName": "Мои Лекарства",
+  "webDir": "dist",
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#4E7A65"
+    }
+  }
+}

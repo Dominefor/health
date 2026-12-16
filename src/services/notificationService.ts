@@ -137,8 +137,7 @@ class NotificationService {
           importance: 5,
           visibility: 1,
           vibration: true,
-          sound: 'beep.wav',
-        });
+                  });
       }
 
       await LocalNotifications.registerActionTypes({

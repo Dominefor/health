@@ -7,9 +7,7 @@ const config = {
   },
   plugins: {
     LocalNotifications: {
-      smallIcon: 'ic_stat_icon_config_sample',
       iconColor: '#4E7A65',
-      sound: 'beep.wav',
     },
   },
 };

@@ -1,0 +1,6 @@
+{
+  "name": "Забота о здоровье",
+  "description": "Персональный помощник по приёму лекарств, контролю давления, глюкозы и ведению дневника самочувствия.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

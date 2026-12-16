@@ -1,0 +1,489 @@
+import { Capacitor } from '@capacitor/core';
+import type { DoseLog, Medication } from '../types/health';
+import { toISODate, toTimeHHMM } from '../utils/dateUtils';
+import {
+  buildRolling7DayNotificationPlan,
+  generateDeterministicNotificationId,
+  makeDoseKey,
+} from '../utils/scheduleEngine';
+
+export interface ActiveAlarmPayload {
+  id: number;
+  medicationId: string;
+  medicationName: string;
+  dosageLabel: string;
+  mealLabel: string;
+  date: string;
+  scheduledTime: string;
+  isTest?: boolean;
+}
+
+export interface NotificationPermissionReport {
+  platform: 'android' | 'ios' | 'web';
+  isNative: boolean;
+  displayPermission: 'granted' | 'denied' | 'prompt' | 'unsupported';
+  exactAlarmSetting?: 'granted' | 'denied' | 'prompt' | 'unknown';
+  guidanceRu: string;
+}
+
+const ANDROID_CHANNEL_ID = 'zabota_med_reminders_high';
+const ACTION_TYPE_ID = 'MED_DOSE_ACTIONS';
+
+let sharedAudioCtx: AudioContext | null = null;
+let webSchedulerTimer: number | null = null;
+let testTimer: number | null = null;
+const triggeredWebKeys = new Set<string>();
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new Ctx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Plays a pleasant, clearly audible polyphonic chime via Web Audio API without external mp3 files.
+ */
+export function playAlarmChime(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 523.25, start: 0, duration: 0.28 },     // C5
+    { freq: 659.25, start: 0.16, duration: 0.28 },  // E5
+    { freq: 783.99, start: 0.32, duration: 0.45 },  // G5
+    { freq: 1046.5, start: 0.52, duration: 0.55 },  // C6
+    { freq: 659.25, start: 1.05, duration: 0.25 },  // E5 repeat
+    { freq: 783.99, start: 1.22, duration: 0.55 },  // G5 repeat
+  ];
+
+  for (const n of notes) {
+    const osc = ctx.createOscillator();
+    const harmonic = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(n.freq, now + n.start);
+
+    harmonic.type = 'triangle';
+    harmonic.frequency.setValueAtTime(n.freq * 2, now + n.start);
+
+    gain.gain.setValueAtTime(0.0001, now + n.start);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + n.start + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.duration);
+
+    const harmGain = ctx.createGain();
+    harmGain.gain.setValueAtTime(0.04, now + n.start);
+    harmGain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.duration);
+
+    osc.connect(gain);
+    harmonic.connect(harmGain);
+    harmGain.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now + n.start);
+    harmonic.start(now + n.start);
+    osc.stop(now + n.start + n.duration + 0.05);
+    harmonic.stop(now + n.start + n.duration + 0.05);
+  }
+}
+
+export function isNativePlatform(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+async function getLocalNotificationsPlugin() {
+  const mod = await import('@capacitor/local-notifications');
+  return mod.LocalNotifications;
+}
+
+class NotificationService {
+  private onAlarmTrigger: ((payload: ActiveAlarmPayload) => void) | null = null;
+  private onNativeAction:
+    | ((actionId: 'TAKEN' | 'SNOOZE_15', payload: ActiveAlarmPayload) => void)
+    | null = null;
+  private nativeInitialized = false;
+
+  public setCallbacks(
+    onAlarm: (payload: ActiveAlarmPayload) => void,
+    onAction: (actionId: 'TAKEN' | 'SNOOZE_15', payload: ActiveAlarmPayload) => void
+  ): void {
+    this.onAlarmTrigger = onAlarm;
+    this.onNativeAction = onAction;
+  }
+
+  public async initializeNativeChannels(): Promise<void> {
+    if (!isNativePlatform() || this.nativeInitialized) return;
+    try {
+      const LocalNotifications = await getLocalNotificationsPlugin();
+      if (Capacitor.getPlatform() === 'android') {
+        await LocalNotifications.createChannel({
+          id: ANDROID_CHANNEL_ID,
+          name: 'Напоминания о приёме лекарств',
+          description: 'Важные звуковые напоминания по расписанию приёма лекарств',
+          importance: 5,
+          visibility: 1,
+          vibration: true,
+          sound: 'beep.wav',
+        });
+      }
+
+      await LocalNotifications.registerActionTypes({
+        types: [
+          {
+            id: ACTION_TYPE_ID,
+            actions: [
+              { id: 'TAKEN', title: 'Выпила ✅' },
+              { id: 'SNOOZE_15', title: 'Отложить на 15 мин ⏰' },
+            ],
+          },
+        ],
+      });
+
+      await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+        const extra = (event.notification.extra || {}) as Partial<ActiveAlarmPayload>;
+        if (!extra.medicationId || !extra.date || !extra.scheduledTime) return;
+        const payload: ActiveAlarmPayload = {
+          id: event.notification.id,
+          medicationId: extra.medicationId,
+          medicationName: extra.medicationName || 'Лекарство',
+          dosageLabel: extra.dosageLabel || '',
+          mealLabel: extra.mealLabel || '',
+          date: extra.date,
+          scheduledTime: extra.scheduledTime,
+        };
+        if (event.actionId === 'TAKEN' || event.actionId === 'SNOOZE_15') {
+          this.onNativeAction?.(event.actionId, payload);
+        } else {
+          this.onAlarmTrigger?.(payload);
+        }
+      });
+
+      this.nativeInitialized = true;
+    } catch {
+      // Safe fallback when plugin is unavailable in web preview
+    }
+  }
+
+  public async checkPermissionsAndHealth(): Promise<NotificationPermissionReport> {
+    const platform = Capacitor.getPlatform() as 'android' | 'ios' | 'web';
+    const native = isNativePlatform();
+
+    if (!native) {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        return {
+          platform: 'web',
+          isNative: false,
+          displayPermission: 'unsupported',
+          guidanceRu:
+            'В этом браузере системные уведомления не поддерживаются, но звуковой и экранный будильник внутри приложения работают исправно.',
+        };
+      }
+      const perm = Notification.permission === 'default' ? 'prompt' : Notification.permission;
+      return {
+        platform: 'web',
+        isNative: false,
+        displayPermission: perm,
+        guidanceRu:
+          perm === 'granted'
+            ? 'Уведомления браузера разрешены. При открытой вкладке сработает звук и всплывающее окно.'
+            : 'Для уведомлений вне вкладки разрешите показ уведомлений в браузере. Внутри приложения будильник сработает в любом случае.',
+      };
+    }
+
+    try {
+      const LocalNotifications = await getLocalNotificationsPlugin();
+      const permStatus = await LocalNotifications.checkPermissions();
+      let exactSetting: 'granted' | 'denied' | 'prompt' | 'unknown' = 'unknown';
+
+      if (platform === 'android' && typeof LocalNotifications.checkExactNotificationSetting === 'function') {
+        try {
+          const exact = await LocalNotifications.checkExactNotificationSetting();
+          exactSetting = (exact.exact_alarm as 'granted' | 'denied' | 'prompt') || 'unknown';
+        } catch {
+          exactSetting = 'unknown';
+        }
+      }
+
+      let guidanceRu = 'Напоминания настроены и готовы к работе.';
+      if (permStatus.display !== 'granted') {
+        guidanceRu =
+          'Разрешите отправку уведомлений для приложения «Забота о здоровье», чтобы получать напоминания при закрытом экране.';
+      } else if (exactSetting === 'denied') {
+        guidanceRu =
+          'На Android 12+ включите «Будильники и напоминания» (Точные будильники) в настройках приложения и отключите оптимизацию батареи, чтобы сигналы приходили минута в минуту.';
+      }
+
+      return {
+        platform,
+        isNative: true,
+        displayPermission: permStatus.display as 'granted' | 'denied' | 'prompt',
+        exactAlarmSetting: exactSetting,
+        guidanceRu,
+      };
+    } catch {
+      return {
+        platform,
+        isNative: true,
+        displayPermission: 'unsupported',
+        guidanceRu: 'Не удалось проверить системные разрешения уведомлений.',
+      };
+    }
+  }
+
+  public async requestPermissions(): Promise<NotificationPermissionReport> {
+    if (!isNativePlatform()) {
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        try {
+          await Notification.requestPermission();
+        } catch {
+          // ignore
+        }
+      }
+      return this.checkPermissionsAndHealth();
+    }
+
+    try {
+      const LocalNotifications = await getLocalNotificationsPlugin();
+      await LocalNotifications.requestPermissions();
+      if (
+        Capacitor.getPlatform() === 'android' &&
+        typeof LocalNotifications.changeExactNotificationSetting === 'function'
+      ) {
+        const exact = await LocalNotifications.checkExactNotificationSetting();
+        if (exact.exact_alarm !== 'granted') {
+          await LocalNotifications.changeExactNotificationSetting();
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return this.checkPermissionsAndHealth();
+  }
+
+  public async syncRolling7DaySchedule(
+    medications: Medication[],
+    doseLogs: DoseLog[],
+    soundEnabled: boolean,
+    browserNotificationsEnabled: boolean
+  ): Promise<void> {
+    const now = new Date();
+    const todayStr = toISODate(now);
+    const plan = buildRolling7DayNotificationPlan(medications, todayStr, now.getTime());
+
+    // Filter out already taken or skipped items
+    const resolvedKeys = new Set(
+      doseLogs
+        .filter((l) => l.status === 'taken' || l.status === 'skipped')
+        .map((l) => makeDoseKey(l.medicationId, l.date, l.scheduledTime))
+    );
+
+    const activePlan = plan.filter((item) => !resolvedKeys.has(item.key));
+
+    if (isNativePlatform()) {
+      await this.initializeNativeChannels();
+      try {
+        const LocalNotifications = await getLocalNotificationsPlugin();
+        const pending = await LocalNotifications.getPending();
+        if (pending.notifications.length > 0) {
+          await LocalNotifications.cancel({
+            notifications: pending.notifications.map((n) => ({ id: n.id })),
+          });
+        }
+
+        if (activePlan.length > 0) {
+          await LocalNotifications.schedule({
+            notifications: activePlan.slice(0, 60).map((item) => ({
+              id: item.id,
+              title: `Время приёма: ${item.medicationName}`,
+              body: `${item.dosageLabel} · ${item.mealLabel} (${item.time})`,
+              channelId: ANDROID_CHANNEL_ID,
+              actionTypeId: ACTION_TYPE_ID,
+              schedule: {
+                at: new Date(item.fireAtTimestamp),
+                allowWhileIdle: true,
+              },
+              extra: {
+                medicationId: item.medicationId,
+                medicationName: item.medicationName,
+                dosageLabel: item.dosageLabel,
+                mealLabel: item.mealLabel,
+                date: item.date,
+                scheduledTime: item.time,
+              },
+            })),
+          });
+        }
+      } catch {
+        // Fallback silently in preview
+      }
+      return;
+    }
+
+    // Web browser scheduler loop
+    if (webSchedulerTimer !== null) {
+      window.clearInterval(webSchedulerTimer);
+      webSchedulerTimer = null;
+    }
+
+    const checkWebSchedule = () => {
+      const current = new Date();
+      const currDate = toISODate(current);
+      const currTime = toTimeHHMM(current);
+
+      // Scheduled doses due at this minute
+      for (const item of activePlan) {
+        if (item.date === currDate && item.time === currTime && !triggeredWebKeys.has(item.key)) {
+          triggeredWebKeys.add(item.key);
+          this.fireWebAlarm(
+            {
+              id: item.id,
+              medicationId: item.medicationId,
+              medicationName: item.medicationName,
+              dosageLabel: item.dosageLabel,
+              mealLabel: item.mealLabel,
+              date: item.date,
+              scheduledTime: item.time,
+            },
+            soundEnabled,
+            browserNotificationsEnabled
+          );
+        }
+      }
+
+      // Snoozed doses due at this minute
+      for (const log of doseLogs) {
+        if (log.status === 'snoozed' && log.date === currDate && log.snoozedUntil === currTime) {
+          const snoozeKey = `snooze_${log.id}_${log.snoozedUntil}`;
+          if (!triggeredWebKeys.has(snoozeKey)) {
+            triggeredWebKeys.add(snoozeKey);
+            const med = medications.find((m) => m.id === log.medicationId);
+            if (med) {
+              this.fireWebAlarm(
+                {
+                  id: generateDeterministicNotificationId(snoozeKey),
+                  medicationId: med.id,
+                  medicationName: med.name,
+                  dosageLabel: `${med.dosageAmount} ${med.dosageUnit}`,
+                  mealLabel: 'Напоминание после отсрочки',
+                  date: log.date,
+                  scheduledTime: log.scheduledTime,
+                },
+                soundEnabled,
+                browserNotificationsEnabled
+              );
+            }
+          }
+        }
+      }
+    };
+
+    webSchedulerTimer = window.setInterval(checkWebSchedule, 10000);
+  }
+
+  private fireWebAlarm(
+    payload: ActiveAlarmPayload,
+    soundEnabled: boolean,
+    browserNotificationsEnabled: boolean
+  ): void {
+    if (soundEnabled) {
+      playAlarmChime();
+    }
+    this.onAlarmTrigger?.(payload);
+
+    if (
+      browserNotificationsEnabled &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      try {
+        new Notification(`Время приёма: ${payload.medicationName}`, {
+          body: `${payload.dosageLabel} · ${payload.mealLabel}`,
+          tag: `med_${payload.id}`,
+        });
+      } catch {
+        // ignore in environments where Notification constructor is restricted
+      }
+    }
+  }
+
+  public async scheduleTestNotification(
+    soundEnabled: boolean,
+    browserNotificationsEnabled: boolean
+  ): Promise<void> {
+    const testId = generateDeterministicNotificationId('test_notification_5s');
+    const payload: ActiveAlarmPayload = {
+      id: testId,
+      medicationId: 'test-med',
+      medicationName: 'Тестовое напоминание',
+      dosageLabel: 'Проверка звука и оповещения',
+      mealLabel: 'Всё работает корректно',
+      date: toISODate(new Date()),
+      scheduledTime: toTimeHHMM(new Date()),
+      isTest: true,
+    };
+
+    // Prime AudioContext synchronously on user gesture so 5s later audio plays cleanly
+    if (soundEnabled) {
+      getAudioContext();
+    }
+
+    if (isNativePlatform()) {
+      await this.initializeNativeChannels();
+      try {
+        const LocalNotifications = await getLocalNotificationsPlugin();
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              id: testId,
+              title: 'Проверка будильника: Забота о здоровье',
+              body: 'Звук и уведомления работают исправно!',
+              channelId: ANDROID_CHANNEL_ID,
+              schedule: {
+                at: new Date(Date.now() + 5000),
+                allowWhileIdle: true,
+              },
+            },
+          ],
+        });
+      } catch {
+        // fallback below
+      }
+    }
+
+    if (testTimer !== null) {
+      window.clearTimeout(testTimer);
+    }
+    testTimer = window.setTimeout(() => {
+      this.fireWebAlarm(payload, soundEnabled, browserNotificationsEnabled);
+      testTimer = null;
+    }, 5000);
+  }
+
+  public stopTimers(): void {
+    if (webSchedulerTimer !== null) {
+      window.clearInterval(webSchedulerTimer);
+      webSchedulerTimer = null;
+    }
+    if (testTimer !== null) {
+      window.clearTimeout(testTimer);
+      testTimer = null;
+    }
+  }
+}
+
+export const notificationService = new NotificationService();

@@ -1,0 +1,118 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --app-font-size: 16px;
+  --bg-canvas: #FAF7F2;
+  --bg-card: #FFFDF9;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: #F2ECE3;
+  --text-primary: #2D2926;
+  --text-secondary: #5E564F;
+  --text-muted: #786F66;
+  --border-hairline: #E4DCCE;
+  --accent-sage: #4E7A65;
+  --accent-sage-hover: #3D6250;
+  --accent-sage-soft: #E9F1EC;
+  --accent-terracotta: #C25938;
+  --accent-terracotta-warm: #D97757;
+  --accent-terracotta-soft: #F9EAE4;
+  --accent-amber: #B27322;
+  --accent-amber-soft: #FBF1DF;
+}
+
+.dark {
+  --bg-canvas: #1A1816;
+  --bg-card: #262320;
+  --bg-elevated: #2D2926;
+  --bg-subtle: #322D29;
+  --text-primary: #EDE7DF;
+  --text-secondary: #C4BBB0;
+  --text-muted: #9E958A;
+  --border-hairline: #3C3630;
+  --accent-sage: #6EA389;
+  --accent-sage-hover: #5C9076;
+  --accent-sage-soft: #22322A;
+  --accent-terracotta: #E58D6E;
+  --accent-terracotta-warm: #E58D6E;
+  --accent-terracotta-soft: #38251E;
+  --accent-amber: #E0A458;
+  --accent-amber-soft: #362B1D;
+}
+
+html {
+  font-size: var(--app-font-size);
+  font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-font-scale="normal"] {
+  --app-font-size: 17px;
+}
+
+html[data-font-scale="large"] {
+  --app-font-size: 19px;
+}
+
+html[data-font-scale="xlarge"] {
+  --app-font-size: 21.5px;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  line-height: 1.55;
+  min-height: 100vh;
+  margin: 0;
+  overflow-x: hidden;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+h1, h2, h3, h4, p, li {
+  overflow-wrap: break-word;
+}
+
+.font-display {
+  font-family: 'Lora', Georgia, serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #111111 !important;
+    font-size: 12pt !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

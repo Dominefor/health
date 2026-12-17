@@ -62,20 +62,21 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cd ..
+          cp android/app/build/outputs/apk/debug/app-debug.apk zabota.apk
 
       - name: Выгружаем готовый APK в артефакты сборки
         uses: actions/upload-artifact@v7
         with:
-          name: zabota-o-zdorovie-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: zabota-apk
+          path: zabota.apk
 
       - name: Публикуем релиз с APK на GitHub (для проверки обновлений в приложении)
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION: 1.0.${{ github.run_number }}
         run: |
-          APK_FILE="zabota-o-zdorovie-v${APP_VERSION}.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "${APK_FILE}"
+          APK_FILE="zabota.apk"
           if gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
             gh release upload "v${APP_VERSION}" "${APK_FILE}" --clobber
           else

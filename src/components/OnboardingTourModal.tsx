@@ -18,6 +18,7 @@ interface OnboardingTourModalProps {
   hasDemoItems: boolean;
   permReport?: NotificationPermissionReport | null;
   onRequestNotificationPermission?: () => void;
+  onRequestBatteryExemption?: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onClearDemo: () => void;
   onComplete: () => void;
@@ -28,6 +29,7 @@ export function OnboardingTourModal({
   hasDemoItems,
   permReport,
   onRequestNotificationPermission,
+  onRequestBatteryExemption,
   onUpdateProfile,
   onClearDemo,
   onComplete,
@@ -207,6 +209,17 @@ export function OnboardingTourModal({
                       Разрешить уведомления сейчас
                     </button>
                   )}
+                  {permReport.displayPermission === 'granted' &&
+                    permReport.ignoringBatteryOptimizations === false &&
+                    onRequestBatteryExemption && (
+                      <button
+                        type="button"
+                        onClick={onRequestBatteryExemption}
+                        className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-semibold text-sm"
+                      >
+                        Разрешить работу в фоне (без экономии батареи)
+                      </button>
+                    )}
                 </div>
               )}
             </div>

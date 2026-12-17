@@ -42,6 +42,8 @@ interface TodayViewProps {
   doseLogs: DoseLog[];
   permReport?: NotificationPermissionReport | null;
   onRequestNotificationPermission?: () => void;
+  onRequestExactAlarm?: () => void;
+  onRequestBatteryExemption?: () => void;
   onTakeDose: (medicationId: string, date: string, scheduledTime: string) => void;
   onUndoDose: (medicationId: string, date: string, scheduledTime: string) => void;
   onSnoozeDose: (medicationId: string, date: string, scheduledTime: string) => void;
@@ -60,6 +62,8 @@ export function TodayView({
   doseLogs,
   permReport,
   onRequestNotificationPermission,
+  onRequestExactAlarm,
+  onRequestBatteryExemption,
   onTakeDose,
   onUndoDose,
   onSnoozeDose,
@@ -75,6 +79,7 @@ export function TodayView({
   const [undoConfirmTarget, setUndoConfirmTarget] = useState<ScheduledDoseItem | null>(null);
   const [skipTarget, setSkipTarget] = useState<ScheduledDoseItem | null>(null);
   const [skipReasonInput, setSkipReasonInput] = useState('');
+  const [batteryBannerDismissed, setBatteryBannerDismissed] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -165,14 +170,14 @@ export function TodayView({
         </div>
       </section>
 
-      {/* Native Notification Permission Action Card when disabled */}
+      {/* Native Notification, Exact Alarm & Battery Exemption Action Card */}
       {permReport?.isNative &&
         (permReport.displayPermission !== 'granted' ||
-          permReport.exactAlarmSetting === 'denied') &&
-        onRequestNotificationPermission && (
+          permReport.exactAlarmSetting === 'denied' ||
+          (permReport.ignoringBatteryOptimizations === false && !batteryBannerDismissed)) && (
           <section
-            aria-label="Разрешение уведомлений"
-            className="rounded-3xl bg-[var(--accent-terracotta-soft)] border border-[var(--accent-terracotta-warm)]/50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            aria-label="Настройка надёжных уведомлений"
+            className="rounded-3xl bg-[var(--accent-terracotta-soft)] border border-[var(--accent-terracotta-warm)]/50 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
           >
             <div className="flex items-start gap-3 min-w-0">
               <BellRing
@@ -184,22 +189,58 @@ export function TodayView({
                 <p className="text-base font-bold text-[var(--text-primary)]">
                   {permReport.displayPermission !== 'granted'
                     ? 'Уведомления на телефоне отключены'
-                    : 'Нужно разрешение на точные будильники'}
+                    : permReport.exactAlarmSetting === 'denied'
+                    ? 'Нужно разрешение на точные будильники'
+                    : 'Телефон может ограничивать фоновые сигналы'}
                 </p>
                 <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
                   {permReport.guidanceRu}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onRequestNotificationPermission}
-              className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-[#FAF7F2] font-semibold text-sm shrink-0 text-center"
-            >
-              {permReport.displayPermission !== 'granted'
-                ? 'Разрешить уведомления'
-                : 'Включить точные сигналы'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {permReport.displayPermission !== 'granted' && onRequestNotificationPermission && (
+                <button
+                  type="button"
+                  onClick={onRequestNotificationPermission}
+                  className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-[#FAF7F2] font-semibold text-sm text-center"
+                >
+                  Разрешить уведомления
+                </button>
+              )}
+              {permReport.displayPermission === 'granted' &&
+                permReport.exactAlarmSetting === 'denied' &&
+                onRequestExactAlarm && (
+                  <button
+                    type="button"
+                    onClick={onRequestExactAlarm}
+                    className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-[#FAF7F2] font-semibold text-sm text-center"
+                  >
+                    Включить точные сигналы
+                  </button>
+                )}
+              {permReport.displayPermission === 'granted' &&
+                permReport.exactAlarmSetting !== 'denied' &&
+                permReport.ignoringBatteryOptimizations === false &&
+                onRequestBatteryExemption && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onRequestBatteryExemption}
+                      className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-[#FAF7F2] font-semibold text-sm text-center"
+                    >
+                      Без ограничений батареи
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBatteryBannerDismissed(true)}
+                      className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-secondary)] font-semibold text-sm"
+                    >
+                      Позже
+                    </button>
+                  </>
+                )}
+            </div>
           </section>
         )}
 

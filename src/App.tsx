@@ -87,17 +87,26 @@ export default function App() {
     }
   }, [data]);
 
-  // Request native permissions on first launch & re-sync when returning from Android Settings
+  // Request native permissions on first launch, consume offline actions & re-sync on resume
   useEffect(() => {
     let active = true;
-    const initNativeAndPerms = async () => {
-      await notificationService.initializeNativeChannels();
-      let report = await notificationService.checkPermissionsAndHealth();
-      if (report.isNative && report.displayPermission === 'prompt') {
-        report = await notificationService.requestPermissions();
-      }
-      if (!active) return;
-      setPermReport(report);
+    const applyPendingActions = async () => {
+      const pending = await notificationService.consumePendingNativeActions();
+      if (!active || pending.length === 0) return;
+      setData((prev) => {
+        let next = prev;
+        for (const act of pending) {
+          if (act.actionId === 'TAKEN') {
+            next = markDoseTaken(next, act.medicationId, act.date, act.scheduledTime);
+          } else if (act.actionId === 'SNOOZE_15') {
+            next = snoozeDose(next, act.medicationId, act.date, act.scheduledTime, 15);
+          }
+        }
+        return next;
+      });
+    };
+
+    const syncCurrent = async () => {
       const current = latestDataRef.current;
       await notificationService.syncRolling7DaySchedule(current.medications, current.doseLogs, {
         soundEnabled: current.profile.soundEnabled,
@@ -108,21 +117,28 @@ export default function App() {
       });
     };
 
+    const initNativeAndPerms = async () => {
+      await notificationService.initializeNativeChannels();
+      await applyPendingActions();
+      let report = await notificationService.checkPermissionsAndHealth();
+      if (report.isNative && report.displayPermission === 'prompt') {
+        report = await notificationService.requestPermissions();
+      }
+      if (!active) return;
+      setPermReport(report);
+      await syncCurrent();
+      const refreshed = await notificationService.checkPermissionsAndHealth();
+      if (active) setPermReport(refreshed);
+    };
+
     initNativeAndPerms();
 
-    const handleResume = () => {
+    const handleResume = async () => {
       if (document.visibilityState === 'hidden') return;
-      notificationService.checkPermissionsAndHealth().then((report) => {
-        if (active) setPermReport(report);
-      });
-      const current = latestDataRef.current;
-      notificationService.syncRolling7DaySchedule(current.medications, current.doseLogs, {
-        soundEnabled: current.profile.soundEnabled,
-        browserNotificationsEnabled: current.profile.browserNotificationsEnabled,
-        repeatRemindersEnabled: current.profile.repeatRemindersEnabled,
-        repeatIntervalMinutes: current.profile.repeatIntervalMinutes,
-        repeatMaxCount: current.profile.repeatMaxCount,
-      });
+      await applyPendingActions();
+      await syncCurrent();
+      const report = await notificationService.checkPermissionsAndHealth();
+      if (active) setPermReport(report);
     };
 
     window.addEventListener('focus', handleResume);
@@ -151,13 +167,17 @@ export default function App() {
       }
     );
 
-    notificationService.syncRolling7DaySchedule(data.medications, data.doseLogs, {
-      soundEnabled: data.profile.soundEnabled,
-      browserNotificationsEnabled: data.profile.browserNotificationsEnabled,
-      repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
-      repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
-      repeatMaxCount: data.profile.repeatMaxCount,
-    });
+    notificationService
+      .syncRolling7DaySchedule(data.medications, data.doseLogs, {
+        soundEnabled: data.profile.soundEnabled,
+        browserNotificationsEnabled: data.profile.browserNotificationsEnabled,
+        repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
+        repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
+        repeatMaxCount: data.profile.repeatMaxCount,
+      })
+      .then(() => notificationService.checkPermissionsAndHealth())
+      .then((report) => setPermReport(report))
+      .catch(() => {});
   }, [
     data.medications,
     data.doseLogs,
@@ -168,12 +188,8 @@ export default function App() {
     data.profile.repeatMaxCount,
   ]);
 
-  const handleRequestNotificationPermission = async () => {
-    const report = await notificationService.requestPermissions();
+  const resyncAndRefreshReport = async (report: NotificationPermissionReport) => {
     setPermReport(report);
-    if (report.displayPermission === 'granted') {
-      updateProfile({ browserNotificationsEnabled: true });
-    }
     await notificationService.syncRolling7DaySchedule(data.medications, data.doseLogs, {
       soundEnabled: data.profile.soundEnabled,
       browserNotificationsEnabled: data.profile.browserNotificationsEnabled,
@@ -181,6 +197,31 @@ export default function App() {
       repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
       repeatMaxCount: data.profile.repeatMaxCount,
     });
+    const refreshed = await notificationService.checkPermissionsAndHealth();
+    setPermReport(refreshed);
+  };
+
+  const handleRequestNotificationPermission = async () => {
+    const report = await notificationService.requestPermissions();
+    if (report.displayPermission === 'granted') {
+      updateProfile({ browserNotificationsEnabled: true });
+    }
+    await resyncAndRefreshReport(report);
+  };
+
+  const handleRequestExactAlarm = async () => {
+    const report = await notificationService.requestExactAlarmPermission();
+    await resyncAndRefreshReport(report);
+  };
+
+  const handleRequestBatteryExemption = async () => {
+    const report = await notificationService.requestBatteryExemption();
+    await resyncAndRefreshReport(report);
+  };
+
+  const handleOpenNotificationSettings = async () => {
+    const report = await notificationService.openNativeNotificationSettings();
+    await resyncAndRefreshReport(report);
   };
 
   const updateProfile = (patch: Partial<UserProfile>) => {
@@ -348,6 +389,8 @@ export default function App() {
               doseLogs={data.doseLogs}
               permReport={permReport}
               onRequestNotificationPermission={handleRequestNotificationPermission}
+              onRequestExactAlarm={handleRequestExactAlarm}
+              onRequestBatteryExemption={handleRequestBatteryExemption}
               onTakeDose={(medId, date, time) =>
                 setData((prev) => markDoseTaken(prev, medId, date, time))
               }
@@ -414,6 +457,11 @@ export default function App() {
           {activeTab === 'guides' && (
             <GuidesAndSettingsView
               data={data}
+              permReport={permReport}
+              onRequestNotificationPermission={handleRequestNotificationPermission}
+              onRequestExactAlarm={handleRequestExactAlarm}
+              onRequestBatteryExemption={handleRequestBatteryExemption}
+              onOpenNotificationSettings={handleOpenNotificationSettings}
               onUpdateProfile={updateProfile}
               onSaveNote={handleSaveNote}
               onDeleteNote={(id) =>
@@ -467,6 +515,7 @@ export default function App() {
           hasDemoItems={hasDemoItems}
           permReport={permReport}
           onRequestNotificationPermission={handleRequestNotificationPermission}
+          onRequestBatteryExemption={handleRequestBatteryExemption}
           onUpdateProfile={updateProfile}
           onClearDemo={() => setData((prev) => clearDemoItems(prev))}
           onComplete={() => {

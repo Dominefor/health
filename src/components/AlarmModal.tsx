@@ -28,35 +28,36 @@ export function AlarmModal({
       aria-labelledby="alarm-modal-title"
     >
       <div className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border-2 border-[var(--accent-terracotta-warm)] p-6 space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)] flex items-center justify-center shrink-0">
-              <BellRing size={26} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-[var(--accent-terracotta)]">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)] flex items-center justify-center shrink-0">
+                <BellRing size={26} aria-hidden="true" />
+              </div>
+              <p className="text-sm font-bold text-[var(--accent-terracotta)] leading-snug">
                 {alarm.isTest
                   ? 'Проверка будильника'
                   : isRepeat
                   ? `Повторное напоминание (${alarm.repeatAttempt} из ${alarm.totalRepeats}) · ${alarm.scheduledTime}`
                   : `Напоминание · ${alarm.scheduledTime}`}
               </p>
-              <h2
-                id="alarm-modal-title"
-                className="font-display text-xl font-semibold text-[var(--text-primary)] [overflow-wrap:anywhere]"
-              >
-                {alarm.medicationName}
-              </h2>
             </div>
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-2xl hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
+              aria-label="Закрыть напоминание"
+            >
+              <X size={22} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-2xl hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
-            aria-label="Закрыть напоминание"
+
+          <h2
+            id="alarm-modal-title"
+            className="font-display text-2xl font-semibold text-[var(--text-primary)] leading-snug break-words"
           >
-            <X size={22} />
-          </button>
+            {alarm.medicationName}
+          </h2>
         </div>
 
         <p className="text-base text-[var(--text-secondary)]">

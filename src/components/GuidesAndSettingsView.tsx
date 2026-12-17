@@ -42,6 +42,11 @@ import { toISODate } from '../utils/dateUtils';
 
 interface GuidesAndSettingsViewProps {
   data: AppData;
+  permReport?: NotificationPermissionReport | null;
+  onRequestNotificationPermission?: () => Promise<void> | void;
+  onRequestExactAlarm?: () => Promise<void> | void;
+  onRequestBatteryExemption?: () => Promise<void> | void;
+  onOpenNotificationSettings?: () => Promise<void> | void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onSaveNote: (note: PersonalNote) => void;
   onDeleteNote: (id: string) => void;
@@ -56,6 +61,11 @@ type GuideTopicFilter = 'all' | ClinicalGuide['topic'];
 
 export function GuidesAndSettingsView({
   data,
+  permReport: externalPermReport,
+  onRequestNotificationPermission,
+  onRequestExactAlarm,
+  onRequestBatteryExemption,
+  onOpenNotificationSettings,
   onUpdateProfile,
   onSaveNote,
   onDeleteNote,
@@ -77,8 +87,10 @@ export function GuidesAndSettingsView({
   const [noteError, setNoteError] = useState('');
 
   // Settings & Notification Test state
-  const [permReport, setPermReport] = useState<NotificationPermissionReport | null>(null);
+  const [localPermReport, setLocalPermReport] = useState<NotificationPermissionReport | null>(null);
+  const permReport = externalPermReport ?? localPermReport;
   const [testCountdown, setTestCountdown] = useState<number | null>(null);
+  const [instantSentNotice, setInstantSentNotice] = useState(false);
   const [backupError, setBackupError] = useState('');
   const [pendingRestore, setPendingRestore] = useState<AppData | null>(null);
   const [restoreSuccess, setRestoreSuccess] = useState(false);
@@ -89,7 +101,7 @@ export function GuidesAndSettingsView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    notificationService.checkPermissionsAndHealth().then(setPermReport);
+    notificationService.checkPermissionsAndHealth().then(setLocalPermReport);
   }, []);
 
   useEffect(() => {
@@ -191,6 +203,15 @@ export function GuidesAndSettingsView({
     }
   };
 
+  const handleTriggerInstantTest = async () => {
+    setInstantSentNotice(true);
+    await notificationService.sendInstantTestNotification(
+      data.profile.soundEnabled,
+      data.profile.browserNotificationsEnabled
+    );
+    window.setTimeout(() => setInstantSentNotice(false), 3500);
+  };
+
   const handleTriggerTestAlarm = async () => {
     setTestCountdown(5);
     await notificationService.scheduleTestNotification(
@@ -200,10 +221,14 @@ export function GuidesAndSettingsView({
   };
 
   const handleRequestPerms = async () => {
-    const report = await notificationService.requestPermissions();
-    setPermReport(report);
-    if (report.displayPermission === 'granted') {
-      onUpdateProfile({ browserNotificationsEnabled: true });
+    if (onRequestNotificationPermission) {
+      await onRequestNotificationPermission();
+    } else {
+      const report = await notificationService.requestPermissions();
+      setLocalPermReport(report);
+      if (report.displayPermission === 'granted') {
+        onUpdateProfile({ browserNotificationsEnabled: true });
+      }
     }
   };
 
@@ -711,43 +736,149 @@ export function GuidesAndSettingsView({
                 )}
               </div>
 
-              <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 space-y-2">
+              <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 space-y-3">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                   <Smartphone size={18} aria-hidden="true" />
                   <span>
                     Режим работы:{' '}
-                    {permReport?.isNative ? 'Приложение Android (Capacitor)' : 'Веб-браузер'}
+                    {permReport?.isNative ? 'Приложение Android (системный будильник)' : 'Веб-браузер'}
                   </span>
                 </div>
+
+                {permReport?.isNative && (
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-3">
+                    <div>
+                      <dt className="text-[var(--text-muted)]">Показ уведомлений</dt>
+                      <dd
+                        className={`font-bold ${
+                          permReport.displayPermission === 'granted'
+                            ? 'text-[var(--accent-sage)]'
+                            : 'text-[var(--accent-terracotta)]'
+                        }`}
+                      >
+                        {permReport.displayPermission === 'granted' ? 'Разрешены' : 'Отключены'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--text-muted)]">Точные будильники</dt>
+                      <dd
+                        className={`font-bold ${
+                          permReport.exactAlarmSetting === 'granted'
+                            ? 'text-[var(--accent-sage)]'
+                            : 'text-[var(--accent-terracotta)]'
+                        }`}
+                      >
+                        {permReport.exactAlarmSetting === 'granted' ? 'Включены' : 'Требуют включения'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--text-muted)]">Работа в фоне (батарея)</dt>
+                      <dd
+                        className={`font-bold ${
+                          permReport.ignoringBatteryOptimizations
+                            ? 'text-[var(--accent-sage)]'
+                            : 'text-[var(--accent-terracotta)]'
+                        }`}
+                      >
+                        {permReport.ignoringBatteryOptimizations
+                          ? 'Без ограничений'
+                          : 'Может усыпляться'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--text-muted)]">Запланировано в Android</dt>
+                      <dd className="font-bold text-[var(--text-primary)]">
+                        {permReport.scheduledCount ?? 0} шт.
+                        {permReport.nextFireAt
+                          ? ` · след. в ${new Date(permReport.nextFireAt).toLocaleTimeString(
+                              'ru-RU',
+                              { hour: '2-digit', minute: '2-digit' }
+                            )}`
+                          : ''}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
+
                 <p className="text-sm text-[var(--text-secondary)]">
                   {permReport?.guidanceRu ||
                     'В браузере работает встроенный планировщик и звуковой будильник при открытой вкладке.'}
                 </p>
-                {permReport?.displayPermission !== 'granted' &&
-                  permReport?.displayPermission !== 'unsupported' && (
+
+                <div className="flex flex-wrap gap-2">
+                  {permReport?.displayPermission !== 'granted' &&
+                    permReport?.displayPermission !== 'unsupported' && (
+                      <button
+                        type="button"
+                        onClick={handleRequestPerms}
+                        className="min-h-[48px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-[#FAF7F2] text-sm font-semibold"
+                      >
+                        Разрешить уведомления
+                      </button>
+                    )}
+
+                  {permReport?.isNative && permReport.exactAlarmSetting === 'denied' && (
                     <button
                       type="button"
-                      onClick={handleRequestPerms}
-                      className="min-h-[48px] px-4 py-2 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-sm font-semibold text-[var(--text-primary)]"
+                      onClick={() => onRequestExactAlarm?.()}
+                      className="min-h-[48px] px-4 py-2 rounded-xl bg-[var(--accent-terracotta)] text-[#FAF7F2] text-sm font-semibold"
                     >
-                      Разрешить системные уведомления
+                      Включить точные будильники
                     </button>
                   )}
+
+                  {permReport?.isNative && permReport.ignoringBatteryOptimizations === false && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestBatteryExemption?.()}
+                      className="min-h-[48px] px-4 py-2 rounded-xl bg-[var(--accent-sage)] text-[#FAF7F2] text-sm font-semibold"
+                    >
+                      Разрешить без ограничений батареи
+                    </button>
+                  )}
+
+                  {permReport?.isNative && onOpenNotificationSettings && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenNotificationSettings()}
+                      className="min-h-[48px] px-4 py-2 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-sm font-semibold text-[var(--text-primary)]"
+                    >
+                      Настройки уведомлений Android
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleTriggerTestAlarm}
-                disabled={testCountdown !== null}
-                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--accent-terracotta)] hover:opacity-95 disabled:opacity-70 text-[#FAF7F2] font-semibold text-base inline-flex items-center justify-center gap-2"
-              >
-                <Volume2 size={20} aria-hidden="true" />
-                <span>
-                  {testCountdown !== null
-                    ? `Сигнал прозвучит через ${testCountdown} сек...`
-                    : 'Проверить звук и уведомление (через 5 сек)'}
-                </span>
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={handleTriggerInstantTest}
+                  className="min-h-[48px] px-4 py-3 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Bell size={18} aria-hidden="true" />
+                  <span>
+                    {instantSentNotice ? 'Отправлено! Проверьте экран' : 'Отправить сейчас'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTriggerTestAlarm}
+                  disabled={testCountdown !== null}
+                  className="min-h-[48px] px-4 py-3 rounded-2xl bg-[var(--accent-terracotta)] hover:opacity-95 disabled:opacity-70 text-[#FAF7F2] font-semibold text-sm inline-flex items-center justify-center gap-2"
+                >
+                  <Volume2 size={18} aria-hidden="true" />
+                  <span>
+                    {testCountdown !== null
+                      ? `Сработает через ${testCountdown} сек...`
+                      : 'Будильник через 5 сек'}
+                  </span>
+                </button>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Совет: нажмите «Будильник через 5 сек» и сразу сверните приложение или выключите
+                экран — через 5 секунд телефон подаст уведомление со звуком.
+              </p>
             </section>
 
             <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-6 space-y-4">

@@ -164,6 +164,27 @@ test('deterministic 32-bit notification IDs and 7-day rolling schedule', () => {
   assert.equal(uniqueIds.size, 80);
 });
 
+test('current-minute grace window schedules newly saved dose within 55s while skipping older doses', () => {
+  const med = makeMed({
+    id: 'med-grace',
+    name: 'Верошпирон',
+    schedule: { mode: 'daily', times: ['07:30', '15:15'] },
+  });
+  // Suppose now is 15:15:15 on 2026-12-16
+  const nowTs = new Date(2026, 11, 16, 15, 15, 15, 0).getTime();
+  const plan = buildRolling7DayNotificationPlan([med], '2026-12-16', nowTs, {
+    enabled: false,
+    intervalMinutes: 10,
+    maxRepeats: 3,
+  });
+
+  // 07:30 today should be skipped; 15:15 today should fire at nowTs + 2500ms; plus 6 future days * 2 = 12 => 13 total
+  assert.equal(plan.length, 13);
+  assert.equal(plan[0].date, '2026-12-16');
+  assert.equal(plan[0].time, '15:15');
+  assert.equal(plan[0].fireAtTimestamp, nowTs + 2500);
+});
+
 test('getOverdueUnconfirmedDoses identifies untaken and elapsed snoozed doses accurately', () => {
   const seed = createInitialSeedData(new Date(2026, 11, 16, 10, 0, 0));
   // Euthyrox 07:30 and Bisoprolol 09:00 are untaken; Atorvastatin 21:00 is future

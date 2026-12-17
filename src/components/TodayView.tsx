@@ -33,12 +33,15 @@ import {
   getScheduledDosesForDate,
   isLowStock,
 } from '../utils/scheduleEngine';
+import type { NotificationPermissionReport } from '../services/notificationService';
 import { MedicationBadgeIcon } from './MedicationBadgeIcon';
 
 interface TodayViewProps {
   profile: UserProfile;
   medications: Medication[];
   doseLogs: DoseLog[];
+  permReport?: NotificationPermissionReport | null;
+  onRequestNotificationPermission?: () => void;
   onTakeDose: (medicationId: string, date: string, scheduledTime: string) => void;
   onUndoDose: (medicationId: string, date: string, scheduledTime: string) => void;
   onSnoozeDose: (medicationId: string, date: string, scheduledTime: string) => void;
@@ -55,6 +58,8 @@ export function TodayView({
   profile,
   medications,
   doseLogs,
+  permReport,
+  onRequestNotificationPermission,
   onTakeDose,
   onUndoDose,
   onSnoozeDose,
@@ -159,6 +164,44 @@ export function TodayView({
           </button>
         </div>
       </section>
+
+      {/* Native Notification Permission Action Card when disabled */}
+      {permReport?.isNative &&
+        (permReport.displayPermission !== 'granted' ||
+          permReport.exactAlarmSetting === 'denied') &&
+        onRequestNotificationPermission && (
+          <section
+            aria-label="Разрешение уведомлений"
+            className="rounded-3xl bg-[var(--accent-terracotta-soft)] border border-[var(--accent-terracotta-warm)]/50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <BellRing
+                size={22}
+                className="text-[var(--accent-terracotta)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="text-base font-bold text-[var(--text-primary)]">
+                  {permReport.displayPermission !== 'granted'
+                    ? 'Уведомления на телефоне отключены'
+                    : 'Нужно разрешение на точные будильники'}
+                </p>
+                <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+                  {permReport.guidanceRu}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRequestNotificationPermission}
+              className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[var(--accent-terracotta)] text-[#FAF7F2] font-semibold text-sm shrink-0 text-center"
+            >
+              {permReport.displayPermission !== 'granted'
+                ? 'Разрешить уведомления'
+                : 'Включить точные сигналы'}
+            </button>
+          </section>
+        )}
 
       {/* Progress Summary + Low Stock Banner */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">

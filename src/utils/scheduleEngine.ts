@@ -362,8 +362,17 @@ export function buildRolling7DayNotificationPlan(
         const doseKey = makeDoseKey(med.id, dateStr, time);
 
         for (let attempt = 0; attempt <= repeats; attempt++) {
-          const fireAt = baseFireAt + attempt * intervalMs;
-          if (fireAt <= nowTimestamp) continue;
+          const rawFireAt = baseFireAt + attempt * intervalMs;
+          let fireAt = rawFireAt;
+          if (rawFireAt <= nowTimestamp) {
+            // If user just added/edited a dose for the current minute (e.g. 15:15 at 15:15:10),
+            // fire it in ~2.5 seconds rather than silently skipping today's occurrence.
+            if (attempt === 0 && nowTimestamp - rawFireAt < 55_000) {
+              fireAt = nowTimestamp + 2500;
+            } else {
+              continue;
+            }
+          }
           const fireDt = new Date(fireAt);
           const fireDateStr = toISODate(fireDt);
           const fireHHMM = `${String(fireDt.getHours()).padStart(2, '0')}:${String(

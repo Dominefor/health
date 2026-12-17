@@ -36,7 +36,7 @@ export interface NotificationPermissionReport {
   guidanceRu: string;
 }
 
-const ANDROID_CHANNEL_ID = 'zabota_med_reminders_high';
+const ANDROID_CHANNEL_ID = 'zabota_med_reminders_v2';
 const ACTION_TYPE_ID = 'MED_DOSE_ACTIONS';
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -126,6 +126,7 @@ class NotificationService {
     | ((actionId: 'TAKEN' | 'SNOOZE_15', payload: ActiveAlarmPayload) => void)
     | null = null;
   private nativeInitialized = false;
+  private soundEnabled = true;
 
   public setCallbacks(
     onAlarm: (payload: ActiveAlarmPayload) => void,
@@ -147,7 +148,7 @@ class NotificationService {
           importance: 5,
           visibility: 1,
           vibration: true,
-                  });
+        });
       }
 
       await LocalNotifications.registerActionTypes({
@@ -160,6 +161,32 @@ class NotificationService {
             ],
           },
         ],
+      });
+
+      await LocalNotifications.addListener('localNotificationReceived', (notification) => {
+        const extra = (notification.extra || {}) as Partial<ActiveAlarmPayload> & {
+          attemptKey?: string;
+        };
+        if (!extra.medicationId || !extra.date || !extra.scheduledTime) return;
+        if (extra.attemptKey) {
+          if (triggeredWebKeys.has(extra.attemptKey)) return;
+          triggeredWebKeys.add(extra.attemptKey);
+        }
+        const payload: ActiveAlarmPayload = {
+          id: notification.id,
+          medicationId: extra.medicationId,
+          medicationName: extra.medicationName || 'Лекарство',
+          dosageLabel: extra.dosageLabel || '',
+          mealLabel: extra.mealLabel || '',
+          date: extra.date,
+          scheduledTime: extra.scheduledTime,
+          repeatAttempt: extra.repeatAttempt,
+          totalRepeats: extra.totalRepeats,
+        };
+        if (this.soundEnabled) {
+          playAlarmChime();
+        }
+        this.onAlarmTrigger?.(payload);
       });
 
       await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
@@ -269,8 +296,9 @@ class NotificationService {
 
     try {
       const LocalNotifications = await getLocalNotificationsPlugin();
-      await LocalNotifications.requestPermissions();
+      const res = await LocalNotifications.requestPermissions();
       if (
+        res.display === 'granted' &&
         Capacitor.getPlatform() === 'android' &&
         typeof LocalNotifications.changeExactNotificationSetting === 'function'
       ) {
@@ -290,6 +318,7 @@ class NotificationService {
     doseLogs: DoseLog[],
     options: SyncScheduleOptions
   ): Promise<void> {
+    this.soundEnabled = options.soundEnabled;
     const now = new Date();
     const todayStr = toISODate(now);
     const nowTs = now.getTime();
@@ -333,8 +362,15 @@ class NotificationService {
       const doseKey = makeDoseKey(med.id, log.date, log.scheduledTime);
 
       for (let attempt = 0; attempt <= repeats; attempt++) {
-        const fireAt = baseFireAt + attempt * intervalMs;
-        if (fireAt <= nowTs) continue;
+        const rawFireAt = baseFireAt + attempt * intervalMs;
+        let fireAt = rawFireAt;
+        if (rawFireAt <= nowTs) {
+          if (attempt === 0 && nowTs - rawFireAt < 55_000) {
+            fireAt = nowTs + 2500;
+          } else {
+            continue;
+          }
+        }
         const fireDt = new Date(fireAt);
         const fireDateStr = toISODate(fireDt);
         const fireHHMM = toTimeHHMM(fireDt);
@@ -366,6 +402,8 @@ class NotificationService {
       await this.initializeNativeChannels();
       try {
         const LocalNotifications = await getLocalNotificationsPlugin();
+        const perm = await LocalNotifications.checkPermissions();
+
         const pending = await LocalNotifications.getPending();
         if (pending.notifications.length > 0) {
           await LocalNotifications.cancel({
@@ -389,7 +427,9 @@ class NotificationService {
           }
         }
 
-        if (combinedPlan.length > 0) {
+        // Only call native schedule when display permission is already granted so background
+        // syncs never silently reject or abruptly open Android Special App Access settings.
+        if (perm.display === 'granted' && combinedPlan.length > 0) {
           await LocalNotifications.schedule({
             notifications: combinedPlan.slice(0, 60).map((item) => ({
               id: item.id,
@@ -400,6 +440,9 @@ class NotificationService {
               body: `${item.dosageLabel} · ${item.mealLabel} (в ${item.time})`,
               channelId: ANDROID_CHANNEL_ID,
               actionTypeId: ACTION_TYPE_ID,
+              foreground: true,
+              isExactNotification: true,
+              isExactMandatory: false,
               ongoing: options.repeatRemindersEnabled,
               autoCancel: !options.repeatRemindersEnabled,
               schedule: {
@@ -407,6 +450,7 @@ class NotificationService {
                 allowWhileIdle: true,
               },
               extra: {
+                attemptKey: item.key,
                 doseKey: item.doseKey,
                 medicationId: item.medicationId,
                 medicationName: item.medicationName,
@@ -421,18 +465,17 @@ class NotificationService {
           });
         }
       } catch {
-        // Fallback silently in preview
+        // Fallback silently; foreground timer below still ensures in-app chime/modal works
       }
-      return;
     }
 
-    // Web browser scheduler loop
+    // Foreground in-app scheduler loop (runs on both Web and Native Android when app is open)
     if (webSchedulerTimer !== null) {
       window.clearInterval(webSchedulerTimer);
       webSchedulerTimer = null;
     }
 
-    const checkWebSchedule = () => {
+    const checkForegroundSchedule = () => {
       const current = new Date();
       const currDate = toISODate(current);
       const currTime = toTimeHHMM(current);
@@ -463,7 +506,8 @@ class NotificationService {
       }
     };
 
-    webSchedulerTimer = window.setInterval(checkWebSchedule, 10000);
+    checkForegroundSchedule();
+    webSchedulerTimer = window.setInterval(checkForegroundSchedule, 10000);
   }
 
   private fireWebAlarm(
@@ -477,6 +521,7 @@ class NotificationService {
     this.onAlarmTrigger?.(payload);
 
     if (
+      !isNativePlatform() &&
       browserNotificationsEnabled &&
       typeof window !== 'undefined' &&
       'Notification' in window &&
@@ -523,20 +568,30 @@ class NotificationService {
       await this.initializeNativeChannels();
       try {
         const LocalNotifications = await getLocalNotificationsPlugin();
-        await LocalNotifications.schedule({
-          notifications: [
-            {
-              id: testId,
-              title: 'Проверка будильника: Забота о здоровье',
-              body: 'Звук и уведомления работают исправно!',
-              channelId: ANDROID_CHANNEL_ID,
-              schedule: {
-                at: new Date(Date.now() + 5000),
-                allowWhileIdle: true,
+        let perm = await LocalNotifications.checkPermissions();
+        if (perm.display !== 'granted') {
+          await this.requestPermissions();
+          perm = await LocalNotifications.checkPermissions();
+        }
+        if (perm.display === 'granted') {
+          await LocalNotifications.schedule({
+            notifications: [
+              {
+                id: testId,
+                title: 'Проверка будильника: Забота о здоровье',
+                body: 'Звук и уведомления работают исправно!',
+                channelId: ANDROID_CHANNEL_ID,
+                foreground: true,
+                isExactNotification: true,
+                isExactMandatory: false,
+                schedule: {
+                  at: new Date(Date.now() + 5000),
+                  allowWhileIdle: true,
+                },
               },
-            },
-          ],
-        });
+            ],
+          });
+        }
       } catch {
         // fallback below
       }

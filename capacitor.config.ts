@@ -6,6 +6,11 @@ const config = {
     allowMixedContent: false,
   },
   plugins: {
+    SystemBars: {
+      insetsHandling: 'native',
+      style: 'LIGHT',
+      hidden: false,
+    },
     LocalNotifications: {
       iconColor: '#4E7A65',
     },

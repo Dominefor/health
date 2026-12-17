@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import {
   Activity,
   CalendarDays,
@@ -17,8 +18,10 @@ import { MedicationsView } from './components/MedicationsView';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { TodayView } from './components/TodayView';
 import {
+  isNativePlatform,
   notificationService,
   type ActiveAlarmPayload,
+  type NotificationPermissionReport,
 } from './services/notificationService';
 import {
   clearDemoItems,
@@ -62,20 +65,76 @@ export default function App() {
   const [data, setData] = useState<AppData>(() => loadAppData());
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [activeAlarm, setActiveAlarm] = useState<ActiveAlarmPayload | null>(null);
+  const [permReport, setPermReport] = useState<NotificationPermissionReport | null>(null);
   const [autostartSkipped] = useState(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('autostart') === '1';
   });
+  const latestDataRef = useRef(data);
+  latestDataRef.current = data;
 
-  // Persist to localStorage & sync DOM theme / font scale
+  // Persist to localStorage & sync DOM theme / font scale / Android SystemBars style
   useEffect(() => {
     saveAppData(data);
     const root = document.documentElement;
     root.classList.toggle('dark', data.profile.theme === 'dark');
     root.setAttribute('data-font-scale', data.profile.fontSize);
+
+    if (isNativePlatform()) {
+      SystemBars.setStyle({
+        style: data.profile.theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+      }).catch(() => {});
+    }
   }, [data]);
 
-  // Sync notification scheduler & native callbacks
+  // Request native permissions on first launch & re-sync when returning from Android Settings
+  useEffect(() => {
+    let active = true;
+    const initNativeAndPerms = async () => {
+      await notificationService.initializeNativeChannels();
+      let report = await notificationService.checkPermissionsAndHealth();
+      if (report.isNative && report.displayPermission === 'prompt') {
+        report = await notificationService.requestPermissions();
+      }
+      if (!active) return;
+      setPermReport(report);
+      const current = latestDataRef.current;
+      await notificationService.syncRolling7DaySchedule(current.medications, current.doseLogs, {
+        soundEnabled: current.profile.soundEnabled,
+        browserNotificationsEnabled: current.profile.browserNotificationsEnabled,
+        repeatRemindersEnabled: current.profile.repeatRemindersEnabled,
+        repeatIntervalMinutes: current.profile.repeatIntervalMinutes,
+        repeatMaxCount: current.profile.repeatMaxCount,
+      });
+    };
+
+    initNativeAndPerms();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      notificationService.checkPermissionsAndHealth().then((report) => {
+        if (active) setPermReport(report);
+      });
+      const current = latestDataRef.current;
+      notificationService.syncRolling7DaySchedule(current.medications, current.doseLogs, {
+        soundEnabled: current.profile.soundEnabled,
+        browserNotificationsEnabled: current.profile.browserNotificationsEnabled,
+        repeatRemindersEnabled: current.profile.repeatRemindersEnabled,
+        repeatIntervalMinutes: current.profile.repeatIntervalMinutes,
+        repeatMaxCount: current.profile.repeatMaxCount,
+      });
+    };
+
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, []);
+
+  // Sync notification scheduler & native callbacks whenever medications/logs/settings change
   useEffect(() => {
     notificationService.setCallbacks(
       (payload) => setActiveAlarm(payload),
@@ -108,6 +167,21 @@ export default function App() {
     data.profile.repeatIntervalMinutes,
     data.profile.repeatMaxCount,
   ]);
+
+  const handleRequestNotificationPermission = async () => {
+    const report = await notificationService.requestPermissions();
+    setPermReport(report);
+    if (report.displayPermission === 'granted') {
+      updateProfile({ browserNotificationsEnabled: true });
+    }
+    await notificationService.syncRolling7DaySchedule(data.medications, data.doseLogs, {
+      soundEnabled: data.profile.soundEnabled,
+      browserNotificationsEnabled: data.profile.browserNotificationsEnabled,
+      repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
+      repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
+      repeatMaxCount: data.profile.repeatMaxCount,
+    });
+  };
 
   const updateProfile = (patch: Partial<UserProfile>) => {
     setData((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }));
@@ -162,73 +236,75 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
-      {/* Sticky Compact Top Bar (fixed px sizing so it never overflows at xlarge font scale) */}
-      <header className="sticky top-0 z-30 h-[56px] lg:h-[64px] bg-[var(--bg-card)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 no-print">
-        <span className="font-display text-[17px] sm:text-[20px] font-semibold text-[var(--text-primary)] truncate min-w-0">
-          Забота о здоровье
-        </span>
+      {/* Sticky Compact Top Bar (pt-safe wraps fixed-height row so safe area never crushes buttons) */}
+      <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-card)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] no-print">
+        <div className="h-[56px] lg:h-[64px] px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2">
+          <span className="font-display text-[17px] sm:text-[20px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+            Забота о здоровье
+          </span>
 
-        {/* Font Scale & Theme Controls (fixed px sizes so header stays inside 360px viewport) */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Desktop segmented font size */}
-          <div
-            className="hidden md:flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] p-1"
-            role="group"
-            aria-label="Размер шрифта"
-          >
-            {FONT_SIZE_CYCLE.map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => updateProfile({ fontSize: sz })}
-                className={`min-h-[38px] px-3 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-colors ${
-                  data.profile.fontSize === sz
-                    ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {FONT_SIZE_LABELS[sz]}
-              </button>
-            ))}
+          {/* Font Scale & Theme Controls (fixed px sizes so header stays inside 360px viewport) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Desktop segmented font size */}
+            <div
+              className="hidden md:flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] p-1"
+              role="group"
+              aria-label="Размер шрифта"
+            >
+              {FONT_SIZE_CYCLE.map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => updateProfile({ fontSize: sz })}
+                  className={`min-h-[38px] px-3 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-colors ${
+                    data.profile.fontSize === sz
+                      ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {FONT_SIZE_LABELS[sz]}
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile compact font size cycle button */}
+            <button
+              type="button"
+              onClick={cycleFontSize}
+              className="md:hidden min-h-[44px] px-2.5 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              aria-label={`Размер шрифта: ${FONT_SIZE_LABELS[data.profile.fontSize]}. Нажмите для переключения`}
+            >
+              <Type size={15} aria-hidden="true" />
+              <span>
+                {data.profile.fontSize === 'normal'
+                  ? 'Обычный'
+                  : data.profile.fontSize === 'large'
+                  ? 'Крупный'
+                  : 'Макс.'}
+              </span>
+            </button>
+
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-[var(--text-primary)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              aria-label={
+                data.profile.theme === 'dark'
+                  ? 'Переключить на светлую тему'
+                  : 'Переключить на ночную тему'
+              }
+            >
+              {data.profile.theme === 'dark' ? (
+                <Sun size={18} aria-hidden="true" />
+              ) : (
+                <Moon size={18} aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {data.profile.theme === 'dark' ? 'Светлая' : 'Ночная'}
+              </span>
+            </button>
           </div>
-
-          {/* Mobile compact font size cycle button */}
-          <button
-            type="button"
-            onClick={cycleFontSize}
-            className="md:hidden min-h-[44px] px-2.5 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            aria-label={`Размер шрифта: ${FONT_SIZE_LABELS[data.profile.fontSize]}. Нажмите для переключения`}
-          >
-            <Type size={15} aria-hidden="true" />
-            <span>
-              {data.profile.fontSize === 'normal'
-                ? 'Обычный'
-                : data.profile.fontSize === 'large'
-                ? 'Крупный'
-                : 'Макс.'}
-            </span>
-          </button>
-
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-[var(--text-primary)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            aria-label={
-              data.profile.theme === 'dark'
-                ? 'Переключить на светлую тему'
-                : 'Переключить на ночную тему'
-            }
-          >
-            {data.profile.theme === 'dark' ? (
-              <Sun size={18} aria-hidden="true" />
-            ) : (
-              <Moon size={18} aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">
-              {data.profile.theme === 'dark' ? 'Светлая' : 'Ночная'}
-            </span>
-          </button>
         </div>
       </header>
 
@@ -264,12 +340,14 @@ export default function App() {
         </aside>
 
         {/* Active View Content */}
-        <main className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 lg:pb-10">
+        <main className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(88px+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] lg:pb-10">
           {activeTab === 'today' && (
             <TodayView
               profile={data.profile}
               medications={data.medications}
               doseLogs={data.doseLogs}
+              permReport={permReport}
+              onRequestNotificationPermission={handleRequestNotificationPermission}
               onTakeDose={(medId, date, time) =>
                 setData((prev) => markDoseTaken(prev, medId, date, time))
               }
@@ -353,31 +431,33 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (fixed px text & clear active highlight) */}
+      {/* Mobile Bottom Tab Bar (pb-safe sits below fixed 66px row so Android nav buttons never overlap) */}
       <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[66px] pb-safe bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center px-1 no-print"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] no-print"
         aria-label="Нижняя навигация"
       >
-        {NAV_TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[54px] rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
-                active
-                  ? 'bg-[var(--accent-sage-soft)] text-[var(--accent-sage)] font-bold'
-                  : 'text-[var(--text-secondary)] font-medium'
-              }`}
-              aria-current={active ? 'page' : undefined}
-            >
-              <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
-              <span className="text-[11px] leading-tight truncate max-w-full">{tab.label}</span>
-            </button>
-          );
-        })}
+        <div className="h-[66px] grid grid-cols-5 items-center px-1">
+          {NAV_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[54px] rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-sage-soft)] text-[var(--accent-sage)] font-bold'
+                    : 'text-[var(--text-secondary)] font-medium'
+                }`}
+                aria-current={active ? 'page' : undefined}
+              >
+                <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+                <span className="text-[11px] leading-tight truncate max-w-full">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* First-Launch Interactive Onboarding Tour */}
@@ -385,9 +465,16 @@ export default function App() {
         <OnboardingTourModal
           profile={data.profile}
           hasDemoItems={hasDemoItems}
+          permReport={permReport}
+          onRequestNotificationPermission={handleRequestNotificationPermission}
           onUpdateProfile={updateProfile}
           onClearDemo={() => setData((prev) => clearDemoItems(prev))}
-          onComplete={() => updateProfile({ onboardingCompleted: true })}
+          onComplete={() => {
+            updateProfile({ onboardingCompleted: true });
+            if (permReport?.isNative && permReport.displayPermission !== 'granted') {
+              handleRequestNotificationPermission();
+            }
+          }}
         />
       )}
 

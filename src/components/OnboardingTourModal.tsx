@@ -10,11 +10,14 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import type { NotificationPermissionReport } from '../services/notificationService';
 import type { FontSizeMode, ThemeMode, UserProfile } from '../types/health';
 
 interface OnboardingTourModalProps {
   profile: UserProfile;
   hasDemoItems: boolean;
+  permReport?: NotificationPermissionReport | null;
+  onRequestNotificationPermission?: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onClearDemo: () => void;
   onComplete: () => void;
@@ -23,6 +26,8 @@ interface OnboardingTourModalProps {
 export function OnboardingTourModal({
   profile,
   hasDemoItems,
+  permReport,
+  onRequestNotificationPermission,
   onUpdateProfile,
   onClearDemo,
   onComplete,
@@ -185,6 +190,25 @@ export function OnboardingTourModal({
                 <li>• Остаток в «Аптечке» уменьшается автоматически после каждой отметки «Выпить».</li>
                 <li>• Если препарат подходит к концу, появится бережное предупреждение и кнопка «+ упаковка».</li>
               </ul>
+
+              {permReport?.isNative && onRequestNotificationPermission && (
+                <div className="rounded-2xl bg-[var(--accent-terracotta-soft)]/75 p-4 space-y-2.5">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    {permReport.displayPermission === 'granted'
+                      ? 'Уведомления на телефоне разрешены — напоминания будут приходить вовремя.'
+                      : 'Чтобы напоминания о таблетках приходили на экран телефона, разрешите отправку уведомлений:'}
+                  </p>
+                  {permReport.displayPermission !== 'granted' && (
+                    <button
+                      type="button"
+                      onClick={onRequestNotificationPermission}
+                      className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--accent-terracotta)] text-[#FAF7F2] font-semibold text-sm"
+                    >
+                      Разрешить уведомления сейчас
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

@@ -620,10 +620,11 @@ class NotificationService {
       Notification.permission === 'granted'
     ) {
       try {
-        const title =
-          (payload.repeatAttempt ?? 0) > 0 && payload.totalRepeats
-            ? `Повтор (${payload.repeatAttempt} из ${payload.totalRepeats}): ${payload.medicationName}`
-            : `Время приёма: ${payload.medicationName}`;
+        const title = payload.isTest
+          ? payload.medicationName || 'Проверка уведомлений: Забота о здоровье'
+          : (payload.repeatAttempt ?? 0) > 0 && payload.totalRepeats
+          ? `Повтор (${payload.repeatAttempt} из ${payload.totalRepeats}): ${payload.medicationName}`
+          : `Время приёма: ${payload.medicationName}`;
         new Notification(title, {
           body: `${payload.dosageLabel} · ${payload.mealLabel}`,
           tag: `med_${payload.id}`,
@@ -698,9 +699,9 @@ class NotificationService {
     const payload: ActiveAlarmPayload = {
       id: ANDROID_TEST_ID,
       medicationId: 'test-med',
-      medicationName: 'Проверка будильника',
-      dosageLabel: 'Проверка звука и системного сигнала',
-      mealLabel: 'Будильник сработал вовремя',
+      medicationName: 'Проверка будильника: Забота о здоровье',
+      dosageLabel: 'Звуковой сигнал и уведомление работают',
+      mealLabel: 'Тестовое оповещение',
       date: toISODate(now),
       scheduledTime: toTimeHHMM(now),
       isTest: true,

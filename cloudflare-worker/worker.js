@@ -10,6 +10,7 @@
  */
 
 const VAPID_KV_KEY = '__vapid_keys_v1__';
+const DEFAULT_VAPID_SUBJECT = 'mailto:s.agafonov@e1.ru';
 const SUB_PREFIX = 'sub:';
 const SENT_PREFIX = 'sent:';
 const SUBSCRIPTION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 дней
@@ -121,13 +122,19 @@ async function getOrCreateVapidKeys(env) {
   return generated;
 }
 
-export async function createVapidJwt(audience, vapidKeys, subject = 'mailto:noreply@zabota-app.example', nowSeconds = Math.floor(Date.now() / 1000)) {
+export async function createVapidJwt(
+  audience,
+  vapidKeys,
+  subject = DEFAULT_VAPID_SUBJECT,
+  nowSeconds = Math.floor(Date.now() / 1000)
+) {
   const header = base64UrlEncode(encoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const payload = base64UrlEncode(
     encoder.encode(
       JSON.stringify({
         aud: audience,
         exp: nowSeconds + 12 * 3600,
+        iat: Math.max(0, nowSeconds - 10),
         sub: subject,
       })
     )
@@ -305,7 +312,7 @@ export async function runScheduledPushDispatch(env, nowMs = Date.now()) {
   }
 
   const vapidKeys = await getOrCreateVapidKeys(env);
-  const subject = env.VAPID_SUBJECT || 'mailto:noreply@zabota-app.example';
+  const subject = env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT;
   const subKeys = await listAllSubscriptionKeys(env.ZABOTA_KV);
 
   let sent = 0;
@@ -444,7 +451,7 @@ export default {
         }
 
         const vapid = await getOrCreateVapidKeys(env);
-        const subject = env.VAPID_SUBJECT || 'mailto:noreply@zabota-app.example';
+        const subject = env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT;
         const pushRes = await sendWebPushMessage(
           subscription,
           {

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
-  BookOpen,
   CalendarDays,
   CheckSquare,
   Moon,
   Pill,
+  Settings,
   Sun,
   Type,
 } from 'lucide-react';
@@ -55,7 +55,7 @@ const NAV_TABS: Array<{ id: AppTab; label: string; icon: typeof CheckSquare }> =
   { id: 'calendar', label: 'Календарь', icon: CalendarDays },
   { id: 'meds', label: 'Аптечка', icon: Pill },
   { id: 'diary', label: 'Дневник', icon: Activity },
-  { id: 'guides', label: 'Памятки', icon: BookOpen },
+  { id: 'guides', label: 'Настройки', icon: Settings },
 ];
 
 export default function App() {
@@ -92,17 +92,21 @@ export default function App() {
       }
     );
 
-    notificationService.syncRolling7DaySchedule(
-      data.medications,
-      data.doseLogs,
-      data.profile.soundEnabled,
-      data.profile.browserNotificationsEnabled
-    );
+    notificationService.syncRolling7DaySchedule(data.medications, data.doseLogs, {
+      soundEnabled: data.profile.soundEnabled,
+      browserNotificationsEnabled: data.profile.browserNotificationsEnabled,
+      repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
+      repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
+      repeatMaxCount: data.profile.repeatMaxCount,
+    });
   }, [
     data.medications,
     data.doseLogs,
     data.profile.soundEnabled,
     data.profile.browserNotificationsEnabled,
+    data.profile.repeatRemindersEnabled,
+    data.profile.repeatIntervalMinutes,
+    data.profile.repeatMaxCount,
   ]);
 
   const updateProfile = (patch: Partial<UserProfile>) => {
@@ -391,6 +395,8 @@ export default function App() {
       {activeAlarm && (
         <AlarmModal
           alarm={activeAlarm}
+          repeatRemindersEnabled={data.profile.repeatRemindersEnabled}
+          repeatIntervalMinutes={data.profile.repeatIntervalMinutes}
           onTaken={(alarm) => {
             setData((prev) =>
               markDoseTaken(prev, alarm.medicationId, alarm.date, alarm.scheduledTime)

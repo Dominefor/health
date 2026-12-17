@@ -56,7 +56,7 @@ export function GuidesAndSettingsView({
   onClearDemoItems,
   onResetAllData,
 }: GuidesAndSettingsViewProps) {
-  const [subTab, setSubTab] = useState<SubTab>('clinical');
+  const [subTab, setSubTab] = useState<SubTab>('settings');
   const [topicFilter, setTopicFilter] = useState<GuideTopicFilter>('all');
   const [guideSearch, setGuideSearch] = useState('');
 
@@ -201,10 +201,10 @@ export function GuidesAndSettingsView({
     <div className="space-y-6">
       <div>
         <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-          Памятки и настройки
+          Настройки и памятки
         </h1>
         <p className="mt-1 text-base text-[var(--text-secondary)]">
-          Клинический справочник, личные протоколы, профиль и резервная копия
+          Профиль, уведомления, резервная копия, клинический справочник и заметки
         </p>
       </div>
 
@@ -212,13 +212,13 @@ export function GuidesAndSettingsView({
       <div
         className="flex flex-wrap gap-2"
         role="tablist"
-        aria-label="Разделы памяток и настроек"
+        aria-label="Разделы настроек и памяток"
       >
         {(
           [
+            { id: 'settings', label: 'Настройки и профиль', icon: Settings },
             { id: 'clinical', label: 'Клинические памятки', icon: BookOpen },
             { id: 'notes', label: 'Мои заметки и протоколы', icon: Edit3 },
-            { id: 'settings', label: 'Настройки и копия', icon: Settings },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -593,7 +593,7 @@ export function GuidesAndSettingsView({
               </div>
 
               <div className="flex items-center justify-between gap-4 py-2">
-                <div>
+                <div className="min-w-0">
                   <p className="text-base font-semibold text-[var(--text-primary)]">
                     Звуковой сигнал будильника
                   </p>
@@ -606,7 +606,7 @@ export function GuidesAndSettingsView({
                   role="switch"
                   aria-checked={data.profile.soundEnabled}
                   onClick={() => onUpdateProfile({ soundEnabled: !data.profile.soundEnabled })}
-                  className={`min-h-[48px] min-w-[96px] px-4 rounded-2xl font-semibold text-sm transition-colors ${
+                  className={`min-h-[48px] min-w-[96px] px-4 rounded-2xl font-semibold text-sm shrink-0 transition-colors ${
                     data.profile.soundEnabled
                       ? 'bg-[var(--accent-sage)] text-[#FAF7F2]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
@@ -614,6 +614,84 @@ export function GuidesAndSettingsView({
                 >
                   {data.profile.soundEnabled ? 'Включён' : 'Выкл.'}
                 </button>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border-hairline)] space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      Повторять, если не отмечено «Выпила»
+                    </p>
+                    <p className="text-sm text-[var(--text-secondary)]">
+                      Уведомление остаётся закреплённым и повторяется, пока вы не подтвердите приём
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={data.profile.repeatRemindersEnabled}
+                    onClick={() =>
+                      onUpdateProfile({
+                        repeatRemindersEnabled: !data.profile.repeatRemindersEnabled,
+                      })
+                    }
+                    className={`min-h-[48px] min-w-[96px] px-4 rounded-2xl font-semibold text-sm shrink-0 transition-colors ${
+                      data.profile.repeatRemindersEnabled
+                        ? 'bg-[var(--accent-sage)] text-[#FAF7F2]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {data.profile.repeatRemindersEnabled ? 'Включён' : 'Выкл.'}
+                  </button>
+                </div>
+
+                {data.profile.repeatRemindersEnabled && (
+                  <div className="space-y-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4">
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--text-primary)] mb-2">
+                        Интервал повторного напоминания
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {([5, 10, 15] as const).map((mins) => (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() => onUpdateProfile({ repeatIntervalMinutes: mins })}
+                            className={`min-h-[48px] px-2 py-2 rounded-xl border text-sm font-semibold text-center leading-tight transition-colors ${
+                              data.profile.repeatIntervalMinutes === mins
+                                ? 'bg-[var(--accent-sage)] text-[#FAF7F2] border-[var(--accent-sage)]'
+                                : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            {mins} мин
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--text-primary)] mb-2">
+                        Сколько раз повторять сигнал
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {([2, 3, 5] as const).map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => onUpdateProfile({ repeatMaxCount: cnt })}
+                            className={`min-h-[48px] px-2 py-2 rounded-xl border text-sm font-semibold text-center leading-tight transition-colors ${
+                              data.profile.repeatMaxCount === cnt
+                                ? 'bg-[var(--accent-sage)] text-[#FAF7F2] border-[var(--accent-sage)]'
+                                : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            {cnt === 5 ? '5 раз' : `${cnt} раза`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 space-y-2">

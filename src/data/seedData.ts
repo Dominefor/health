@@ -13,6 +13,9 @@ export function createInitialSeedData(now: Date = new Date()): AppData {
       fontSize: 'large',
       soundEnabled: true,
       browserNotificationsEnabled: false,
+      repeatRemindersEnabled: true,
+      repeatIntervalMinutes: 10,
+      repeatMaxCount: 3,
       onboardingCompleted: false,
     },
     medications: [

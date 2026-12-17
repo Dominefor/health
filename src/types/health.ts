@@ -121,6 +121,9 @@ export interface UserProfile {
   fontSize: FontSizeMode;
   soundEnabled: boolean;
   browserNotificationsEnabled: boolean;
+  repeatRemindersEnabled: boolean;
+  repeatIntervalMinutes: 5 | 10 | 15;
+  repeatMaxCount: 2 | 3 | 5;
   onboardingCompleted: boolean;
 }
 

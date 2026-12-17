@@ -3,12 +3,23 @@ import type { ActiveAlarmPayload } from '../services/notificationService';
 
 interface AlarmModalProps {
   alarm: ActiveAlarmPayload;
+  repeatRemindersEnabled?: boolean;
+  repeatIntervalMinutes?: number;
   onTaken: (alarm: ActiveAlarmPayload) => void;
   onSnooze: (alarm: ActiveAlarmPayload) => void;
   onDismiss: () => void;
 }
 
-export function AlarmModal({ alarm, onTaken, onSnooze, onDismiss }: AlarmModalProps) {
+export function AlarmModal({
+  alarm,
+  repeatRemindersEnabled = true,
+  repeatIntervalMinutes = 10,
+  onTaken,
+  onSnooze,
+  onDismiss,
+}: AlarmModalProps) {
+  const isRepeat = (alarm.repeatAttempt ?? 0) > 0 && (alarm.totalRepeats ?? 0) > 0;
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
@@ -18,17 +29,21 @@ export function AlarmModal({ alarm, onTaken, onSnooze, onDismiss }: AlarmModalPr
     >
       <div className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border-2 border-[var(--accent-terracotta-warm)] p-6 space-y-5">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)] flex items-center justify-center shrink-0">
               <BellRing size={26} aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-bold text-[var(--accent-terracotta)]">
-                {alarm.isTest ? 'Проверка будильника' : `Напоминание · ${alarm.scheduledTime}`}
+                {alarm.isTest
+                  ? 'Проверка будильника'
+                  : isRepeat
+                  ? `Повторное напоминание (${alarm.repeatAttempt} из ${alarm.totalRepeats}) · ${alarm.scheduledTime}`
+                  : `Напоминание · ${alarm.scheduledTime}`}
               </p>
               <h2
                 id="alarm-modal-title"
-                className="font-display text-xl font-semibold text-[var(--text-primary)]"
+                className="font-display text-xl font-semibold text-[var(--text-primary)] [overflow-wrap:anywhere]"
               >
                 {alarm.medicationName}
               </h2>
@@ -37,7 +52,7 @@ export function AlarmModal({ alarm, onTaken, onSnooze, onDismiss }: AlarmModalPr
           <button
             type="button"
             onClick={onDismiss}
-            className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-2xl hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+            className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-2xl hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
             aria-label="Закрыть напоминание"
           >
             <X size={22} />
@@ -47,6 +62,13 @@ export function AlarmModal({ alarm, onTaken, onSnooze, onDismiss }: AlarmModalPr
         <p className="text-base text-[var(--text-secondary)]">
           {alarm.dosageLabel} · {alarm.mealLabel}
         </p>
+
+        {!alarm.isTest && repeatRemindersEnabled && (
+          <p className="text-sm text-[var(--text-secondary)] rounded-2xl bg-[var(--accent-terracotta-soft)]/70 p-3.5 leading-snug">
+            Если закрыть окно без отметки «Выпила», приложение напомнит ещё раз через{' '}
+            {repeatIntervalMinutes} мин.
+          </p>
+        )}
 
         {alarm.isTest ? (
           <button
@@ -79,7 +101,7 @@ export function AlarmModal({ alarm, onTaken, onSnooze, onDismiss }: AlarmModalPr
               onClick={onDismiss}
               className="w-full min-h-[48px] px-5 py-2.5 rounded-2xl text-[var(--text-secondary)] font-medium text-sm hover:bg-[var(--bg-subtle)]"
             >
-              Закрыть окно
+              {repeatRemindersEnabled ? 'Закрыть пока' : 'Закрыть окно'}
             </button>
           </div>
         )}

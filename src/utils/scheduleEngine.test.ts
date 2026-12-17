@@ -8,6 +8,7 @@ import {
   getCourseProgress,
   getDayAdherenceSummary,
   getMonthAnalytics,
+  getOverdueUnconfirmedDoses,
   getScheduledDosesForDate,
   isLowStock,
   isMedicationScheduledOnDate,
@@ -134,11 +135,75 @@ test('deterministic 32-bit notification IDs and 7-day rolling schedule', () => {
 
   const seed = createInitialSeedData(new Date(2026, 11, 16, 8, 0, 0));
   const nowTs = new Date(2026, 11, 16, 8, 0, 0).getTime();
-  const plan = buildRolling7DayNotificationPlan(seed.medications, '2026-12-16', nowTs);
+
+  const singlePlan = buildRolling7DayNotificationPlan(seed.medications, '2026-12-16', nowTs, {
+    enabled: false,
+    intervalMinutes: 10,
+    maxRepeats: 3,
+  });
   // 07:30 on 2026-12-16 is in the past relative to 08:00, so today has 09:00 and 21:00 (2), plus 6 days * 3 = 18 -> 20 total
-  assert.equal(plan.length, 20);
-  assert.equal(plan[0].time, '09:00');
-  assert.equal(plan[0].date, '2026-12-16');
+  assert.equal(singlePlan.length, 20);
+  assert.equal(singlePlan[0].time, '09:00');
+  assert.equal(singlePlan[0].date, '2026-12-16');
+
+  // With repeat reminders enabled (3 repeats every 10 min => 4 attempts per dose)
+  const repeatPlan = buildRolling7DayNotificationPlan(seed.medications, '2026-12-16', nowTs, {
+    enabled: true,
+    intervalMinutes: 10,
+    maxRepeats: 3,
+  });
+  // 20 doses * 4 attempts = 80 notifications, all with unique 32-bit positive IDs
+  assert.equal(repeatPlan.length, 80);
+  assert.equal(repeatPlan[0].fireTimeHHMM, '09:00');
+  assert.equal(repeatPlan[0].repeatAttempt, 0);
+  assert.equal(repeatPlan[1].fireTimeHHMM, '09:10');
+  assert.equal(repeatPlan[1].repeatAttempt, 1);
+  assert.equal(repeatPlan[2].fireTimeHHMM, '09:20');
+  assert.equal(repeatPlan[3].fireTimeHHMM, '09:30');
+  const uniqueIds = new Set(repeatPlan.map((p) => p.id));
+  assert.equal(uniqueIds.size, 80);
+});
+
+test('getOverdueUnconfirmedDoses identifies untaken and elapsed snoozed doses accurately', () => {
+  const seed = createInitialSeedData(new Date(2026, 11, 16, 10, 0, 0));
+  // Euthyrox 07:30 and Bisoprolol 09:00 are untaken; Atorvastatin 21:00 is future
+  const itemsToday = getScheduledDosesForDate(seed.medications, seed.doseLogs, '2026-12-16');
+  const overdueAt10 = getOverdueUnconfirmedDoses(itemsToday, '10:00');
+  assert.equal(overdueAt10.length, 2);
+
+  // Mark Euthyrox 07:30 taken -> only Bisoprolol 09:00 remains overdue
+  const afterEuthyrox = markDoseTaken(
+    seed,
+    'demo-med-euthyrox',
+    '2026-12-16',
+    '07:30',
+    new Date(2026, 11, 16, 10, 0, 0)
+  );
+  const itemsAfterEuthyrox = getScheduledDosesForDate(
+    afterEuthyrox.medications,
+    afterEuthyrox.doseLogs,
+    '2026-12-16'
+  );
+  const overdueAfterEuthyrox = getOverdueUnconfirmedDoses(itemsAfterEuthyrox, '10:00');
+  assert.equal(overdueAfterEuthyrox.length, 1);
+  assert.equal(overdueAfterEuthyrox[0].medication.id, 'demo-med-bisoprolol');
+
+  // Snooze Bisoprolol to 10:15 -> at 10:05 it should not be overdue, at 10:15 it becomes overdue again
+  const snoozedState = snoozeDose(
+    afterEuthyrox,
+    'demo-med-bisoprolol',
+    '2026-12-16',
+    '09:00',
+    15,
+    new Date(2026, 11, 16, 10, 0, 0)
+  );
+  const itemsAfterSnooze = getScheduledDosesForDate(
+    snoozedState.medications,
+    snoozedState.doseLogs,
+    '2026-12-16'
+  );
+  assert.equal(getOverdueUnconfirmedDoses(itemsAfterSnooze, '10:05').length, 0);
+  assert.equal(getOverdueUnconfirmedDoses(itemsAfterSnooze, '10:15').length, 1);
 });
 
 test('calendar adherence summary, month analytics, doctor report, and backup validation', () => {

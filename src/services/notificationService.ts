@@ -15,7 +15,17 @@ export interface ActiveAlarmPayload {
   mealLabel: string;
   date: string;
   scheduledTime: string;
+  repeatAttempt?: number;
+  totalRepeats?: number;
   isTest?: boolean;
+}
+
+export interface SyncScheduleOptions {
+  soundEnabled: boolean;
+  browserNotificationsEnabled: boolean;
+  repeatRemindersEnabled: boolean;
+  repeatIntervalMinutes: number;
+  repeatMaxCount: number;
 }
 
 export interface NotificationPermissionReport {
@@ -163,6 +173,8 @@ class NotificationService {
           mealLabel: extra.mealLabel || '',
           date: extra.date,
           scheduledTime: extra.scheduledTime,
+          repeatAttempt: extra.repeatAttempt,
+          totalRepeats: extra.totalRepeats,
         };
         if (event.actionId === 'TAKEN' || event.actionId === 'SNOOZE_15') {
           this.onNativeAction?.(event.actionId, payload);
@@ -276,21 +288,79 @@ class NotificationService {
   public async syncRolling7DaySchedule(
     medications: Medication[],
     doseLogs: DoseLog[],
-    soundEnabled: boolean,
-    browserNotificationsEnabled: boolean
+    options: SyncScheduleOptions
   ): Promise<void> {
     const now = new Date();
     const todayStr = toISODate(now);
-    const plan = buildRolling7DayNotificationPlan(medications, todayStr, now.getTime());
+    const nowTs = now.getTime();
+    const repeats = options.repeatRemindersEnabled ? Math.max(0, options.repeatMaxCount) : 0;
+    const intervalMs = Math.max(1, options.repeatIntervalMinutes) * 60 * 1000;
 
-    // Filter out already taken or skipped items
-    const resolvedKeys = new Set(
+    const plan = buildRolling7DayNotificationPlan(medications, todayStr, nowTs, {
+      enabled: options.repeatRemindersEnabled,
+      intervalMinutes: options.repeatIntervalMinutes,
+      maxRepeats: options.repeatMaxCount,
+    });
+
+    // Doses that are already marked taken or skipped do not need any reminders or repeats
+    const resolvedDoseKeys = new Set(
       doseLogs
         .filter((l) => l.status === 'taken' || l.status === 'skipped')
         .map((l) => makeDoseKey(l.medicationId, l.date, l.scheduledTime))
     );
 
-    const activePlan = plan.filter((item) => !resolvedKeys.has(item.key));
+    // Doses that were explicitly snoozed defer to their snooze schedule
+    const snoozedDoseKeys = new Set(
+      doseLogs
+        .filter((l) => l.status === 'snoozed' && l.snoozedUntil)
+        .map((l) => makeDoseKey(l.medicationId, l.date, l.scheduledTime))
+    );
+
+    const activePlan = plan.filter(
+      (item) => !resolvedDoseKeys.has(item.doseKey) && !snoozedDoseKeys.has(item.doseKey)
+    );
+
+    // Build snooze plan (+ its own repeat attempts if user still does not mark taken)
+    const snoozePlan: typeof activePlan = [];
+    for (const log of doseLogs) {
+      if (log.status !== 'snoozed' || !log.snoozedUntil || log.date < todayStr) continue;
+      const med = medications.find((m) => m.id === log.medicationId);
+      if (!med || med.archived) continue;
+
+      const [y, m, d] = log.date.split('-').map(Number);
+      const [hh, mm] = log.snoozedUntil.split(':').map(Number);
+      const baseFireAt = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
+      const doseKey = makeDoseKey(med.id, log.date, log.scheduledTime);
+
+      for (let attempt = 0; attempt <= repeats; attempt++) {
+        const fireAt = baseFireAt + attempt * intervalMs;
+        if (fireAt <= nowTs) continue;
+        const fireDt = new Date(fireAt);
+        const fireDateStr = toISODate(fireDt);
+        const fireHHMM = toTimeHHMM(fireDt);
+        const attemptKey = `snooze_${log.id}_${log.snoozedUntil}_r${attempt}`;
+
+        snoozePlan.push({
+          id: generateDeterministicNotificationId(attemptKey),
+          key: attemptKey,
+          doseKey,
+          medicationId: med.id,
+          medicationName: med.name,
+          dosageLabel: `${med.dosageAmount} ${med.dosageUnit} (${med.dosePerIntake} шт.)`,
+          mealLabel: 'Напоминание после отсрочки',
+          date: fireDateStr,
+          time: log.scheduledTime,
+          fireTimeHHMM: fireHHMM,
+          fireAtTimestamp: fireAt,
+          repeatAttempt: attempt,
+          totalRepeats: repeats,
+        });
+      }
+    }
+
+    const combinedPlan = [...activePlan, ...snoozePlan].sort(
+      (a, b) => a.fireAtTimestamp - b.fireAtTimestamp
+    );
 
     if (isNativePlatform()) {
       await this.initializeNativeChannels();
@@ -303,25 +373,49 @@ class NotificationService {
           });
         }
 
-        if (activePlan.length > 0) {
+        // Remove already-delivered sticky notifications for doses that are now taken, skipped, or snoozed
+        if (typeof LocalNotifications.getDeliveredNotifications === 'function') {
+          try {
+            const delivered = await LocalNotifications.getDeliveredNotifications();
+            const toClear = delivered.notifications.filter((n) => {
+              const dk = (n.extra as { doseKey?: string } | undefined)?.doseKey;
+              return dk ? resolvedDoseKeys.has(dk) || snoozedDoseKeys.has(dk) : false;
+            });
+            if (toClear.length > 0) {
+              await LocalNotifications.removeDeliveredNotifications({ notifications: toClear });
+            }
+          } catch {
+            // ignore if unsupported
+          }
+        }
+
+        if (combinedPlan.length > 0) {
           await LocalNotifications.schedule({
-            notifications: activePlan.slice(0, 60).map((item) => ({
+            notifications: combinedPlan.slice(0, 60).map((item) => ({
               id: item.id,
-              title: `Время приёма: ${item.medicationName}`,
-              body: `${item.dosageLabel} · ${item.mealLabel} (${item.time})`,
+              title:
+                item.repeatAttempt > 0
+                  ? `Повторное напоминание (${item.repeatAttempt} из ${item.totalRepeats}): ${item.medicationName}`
+                  : `Время приёма: ${item.medicationName}`,
+              body: `${item.dosageLabel} · ${item.mealLabel} (в ${item.time})`,
               channelId: ANDROID_CHANNEL_ID,
               actionTypeId: ACTION_TYPE_ID,
+              ongoing: options.repeatRemindersEnabled,
+              autoCancel: !options.repeatRemindersEnabled,
               schedule: {
                 at: new Date(item.fireAtTimestamp),
                 allowWhileIdle: true,
               },
               extra: {
+                doseKey: item.doseKey,
                 medicationId: item.medicationId,
                 medicationName: item.medicationName,
                 dosageLabel: item.dosageLabel,
                 mealLabel: item.mealLabel,
                 date: item.date,
                 scheduledTime: item.time,
+                repeatAttempt: item.repeatAttempt,
+                totalRepeats: item.totalRepeats,
               },
             })),
           });
@@ -343,9 +437,12 @@ class NotificationService {
       const currDate = toISODate(current);
       const currTime = toTimeHHMM(current);
 
-      // Scheduled doses due at this minute
-      for (const item of activePlan) {
-        if (item.date === currDate && item.time === currTime && !triggeredWebKeys.has(item.key)) {
+      for (const item of combinedPlan) {
+        if (
+          item.date === currDate &&
+          item.fireTimeHHMM === currTime &&
+          !triggeredWebKeys.has(item.key)
+        ) {
           triggeredWebKeys.add(item.key);
           this.fireWebAlarm(
             {
@@ -356,36 +453,12 @@ class NotificationService {
               mealLabel: item.mealLabel,
               date: item.date,
               scheduledTime: item.time,
+              repeatAttempt: item.repeatAttempt,
+              totalRepeats: item.totalRepeats,
             },
-            soundEnabled,
-            browserNotificationsEnabled
+            options.soundEnabled,
+            options.browserNotificationsEnabled
           );
-        }
-      }
-
-      // Snoozed doses due at this minute
-      for (const log of doseLogs) {
-        if (log.status === 'snoozed' && log.date === currDate && log.snoozedUntil === currTime) {
-          const snoozeKey = `snooze_${log.id}_${log.snoozedUntil}`;
-          if (!triggeredWebKeys.has(snoozeKey)) {
-            triggeredWebKeys.add(snoozeKey);
-            const med = medications.find((m) => m.id === log.medicationId);
-            if (med) {
-              this.fireWebAlarm(
-                {
-                  id: generateDeterministicNotificationId(snoozeKey),
-                  medicationId: med.id,
-                  medicationName: med.name,
-                  dosageLabel: `${med.dosageAmount} ${med.dosageUnit}`,
-                  mealLabel: 'Напоминание после отсрочки',
-                  date: log.date,
-                  scheduledTime: log.scheduledTime,
-                },
-                soundEnabled,
-                browserNotificationsEnabled
-              );
-            }
-          }
         }
       }
     };
@@ -410,9 +483,14 @@ class NotificationService {
       Notification.permission === 'granted'
     ) {
       try {
-        new Notification(`Время приёма: ${payload.medicationName}`, {
+        const title =
+          (payload.repeatAttempt ?? 0) > 0 && payload.totalRepeats
+            ? `Повтор (${payload.repeatAttempt} из ${payload.totalRepeats}): ${payload.medicationName}`
+            : `Время приёма: ${payload.medicationName}`;
+        new Notification(title, {
           body: `${payload.dosageLabel} · ${payload.mealLabel}`,
           tag: `med_${payload.id}`,
+          requireInteraction: !payload.isTest,
         });
       } catch {
         // ignore in environments where Notification constructor is restricted

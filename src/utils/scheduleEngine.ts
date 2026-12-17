@@ -321,22 +321,36 @@ export function generateDeterministicNotificationId(seed: string): number {
 
 export interface PlannedNotificationItem {
   id: number;
-  key: string;
+  key: string; // unique per attempt
+  doseKey: string; // `${medicationId}_${date}_${time}`
   medicationId: string;
   medicationName: string;
   dosageLabel: string;
   mealLabel: string;
   date: string;
-  time: string;
+  time: string; // scheduled time "HH:MM"
+  fireTimeHHMM: string; // actual fire time "HH:MM"
   fireAtTimestamp: number;
+  repeatAttempt: number; // 0 = initial, 1..N = repeats
+  totalRepeats: number;
+}
+
+export interface RepeatReminderConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+  maxRepeats: number;
 }
 
 export function buildRolling7DayNotificationPlan(
   medications: Medication[],
   todayStr: string,
-  nowTimestamp: number
+  nowTimestamp: number,
+  repeatConfig: RepeatReminderConfig = { enabled: true, intervalMinutes: 10, maxRepeats: 3 }
 ): PlannedNotificationItem[] {
   const plan: PlannedNotificationItem[] = [];
+  const repeats = repeatConfig.enabled ? Math.max(0, repeatConfig.maxRepeats) : 0;
+  const intervalMs = Math.max(1, repeatConfig.intervalMinutes) * 60 * 1000;
+
   for (let offset = 0; offset < 7; offset++) {
     const dateStr = addDays(todayStr, offset);
     for (const med of medications) {
@@ -344,24 +358,54 @@ export function buildRolling7DayNotificationPlan(
       for (const time of med.schedule.times) {
         const [y, m, d] = dateStr.split('-').map(Number);
         const [hh, mm] = time.split(':').map(Number);
-        const fireAt = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
-        if (fireAt <= nowTimestamp) continue;
-        const key = makeDoseKey(med.id, dateStr, time);
-        plan.push({
-          id: generateDeterministicNotificationId(key),
-          key,
-          medicationId: med.id,
-          medicationName: med.name,
-          dosageLabel: `${med.dosageAmount} ${med.dosageUnit}`,
-          mealLabel: MEAL_TIMING_LABELS[med.mealTiming],
-          date: dateStr,
-          time,
-          fireAtTimestamp: fireAt,
-        });
+        const baseFireAt = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
+        const doseKey = makeDoseKey(med.id, dateStr, time);
+
+        for (let attempt = 0; attempt <= repeats; attempt++) {
+          const fireAt = baseFireAt + attempt * intervalMs;
+          if (fireAt <= nowTimestamp) continue;
+          const fireDt = new Date(fireAt);
+          const fireDateStr = toISODate(fireDt);
+          const fireHHMM = `${String(fireDt.getHours()).padStart(2, '0')}:${String(
+            fireDt.getMinutes()
+          ).padStart(2, '0')}`;
+          const attemptKey = attempt === 0 ? doseKey : `${doseKey}_repeat_${attempt}`;
+
+          plan.push({
+            id: generateDeterministicNotificationId(attemptKey),
+            key: attemptKey,
+            doseKey,
+            medicationId: med.id,
+            medicationName: med.name,
+            dosageLabel: `${med.dosageAmount} ${med.dosageUnit} (${med.dosePerIntake} шт.)`,
+            mealLabel: MEAL_TIMING_LABELS[med.mealTiming],
+            date: fireDateStr,
+            time,
+            fireTimeHHMM: fireHHMM,
+            fireAtTimestamp: fireAt,
+            repeatAttempt: attempt,
+            totalRepeats: repeats,
+          });
+        }
       }
     }
   }
   return plan.sort((a, b) => a.fireAtTimestamp - b.fireAtTimestamp);
+}
+
+export function getOverdueUnconfirmedDoses(
+  scheduledItems: ScheduledDoseItem[],
+  currentHHMM: string
+): ScheduledDoseItem[] {
+  return scheduledItems.filter((item) => {
+    if (!item.log) {
+      return item.scheduledTime <= currentHHMM;
+    }
+    if (item.log.status === 'snoozed') {
+      return (item.log.snoozedUntil ?? item.scheduledTime) <= currentHHMM;
+    }
+    return false;
+  });
 }
 
 export function generateDoctorReportText(

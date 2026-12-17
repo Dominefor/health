@@ -45,6 +45,19 @@ export function migrateAppData(raw: Partial<AppData>): AppData {
           : 'large',
       soundEnabled: raw.profile?.soundEnabled ?? true,
       browserNotificationsEnabled: raw.profile?.browserNotificationsEnabled ?? false,
+      repeatRemindersEnabled: raw.profile?.repeatRemindersEnabled ?? true,
+      repeatIntervalMinutes:
+        raw.profile?.repeatIntervalMinutes === 5 ||
+        raw.profile?.repeatIntervalMinutes === 10 ||
+        raw.profile?.repeatIntervalMinutes === 15
+          ? raw.profile.repeatIntervalMinutes
+          : 10,
+      repeatMaxCount:
+        raw.profile?.repeatMaxCount === 2 ||
+        raw.profile?.repeatMaxCount === 3 ||
+        raw.profile?.repeatMaxCount === 5
+          ? raw.profile.repeatMaxCount
+          : 3,
       onboardingCompleted: raw.profile?.onboardingCompleted ?? true,
     },
     medications: Array.isArray(raw.medications) ? raw.medications : [],

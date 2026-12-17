@@ -551,7 +551,7 @@ export function MedicationFormModal({
                   htmlFor="med-consume"
                   className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
                 >
-                  Списание за 1 приём
+                  Таблеток (доз) за 1 приём
                 </label>
                 <input
                   id="med-consume"
@@ -562,6 +562,7 @@ export function MedicationFormModal({
                   onChange={(e) => setDosePerIntake(e.target.value)}
                   className="w-full min-h-[48px] px-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-base"
                 />
+                <p className="mt-1 text-xs text-[var(--text-muted)]">Обычно: 1 шт.</p>
               </div>
               <div>
                 <label

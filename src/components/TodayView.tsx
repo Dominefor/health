@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BellRing,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -22,11 +23,13 @@ import {
   formatRussianDateFull,
   getGreetingForHour,
   toISODate,
+  toTimeHHMM,
 } from '../utils/dateUtils';
 import {
   MEAL_TIMING_LABELS,
   PERIOD_LABELS,
   getCourseProgress,
+  getOverdueUnconfirmedDoses,
   getScheduledDosesForDate,
   isLowStock,
 } from '../utils/scheduleEngine';
@@ -63,9 +66,17 @@ export function TodayView({
 }: TodayViewProps) {
   const todayStr = toISODate(new Date());
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [currentHHMM, setCurrentHHMM] = useState<string>(() => toTimeHHMM(new Date()));
   const [undoConfirmTarget, setUndoConfirmTarget] = useState<ScheduledDoseItem | null>(null);
   const [skipTarget, setSkipTarget] = useState<ScheduledDoseItem | null>(null);
   const [skipReasonInput, setSkipReasonInput] = useState('');
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setCurrentHHMM(toTimeHHMM(new Date()));
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const nowHour = new Date().getHours();
   const greeting = getGreetingForHour(nowHour);
@@ -88,6 +99,10 @@ export function TodayView({
   })).filter((group) => group.items.length > 0);
 
   const isSelectedToday = selectedDate === todayStr;
+  const overdueDoses = isSelectedToday
+    ? getOverdueUnconfirmedDoses(scheduledItems, currentHHMM)
+    : [];
+  const overdueKeySet = new Set(overdueDoses.map((d) => d.key));
 
   return (
     <div className="space-y-6">
@@ -220,6 +235,63 @@ export function TodayView({
         )}
       </section>
 
+      {/* Persistent Overdue Unconfirmed Reminder Banner */}
+      {overdueDoses.length > 0 && (
+        <section
+          aria-labelledby="overdue-banner-title"
+          className="rounded-3xl bg-[var(--accent-terracotta-soft)] border border-[var(--accent-terracotta-warm)]/45 p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <BellRing
+              size={22}
+              className="text-[var(--accent-terracotta)] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <h2
+                id="overdue-banner-title"
+                className="text-base sm:text-lg font-bold text-[var(--text-primary)]"
+              >
+                Ожидают отметки о приёме ({overdueDoses.length})
+              </h2>
+              <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+                {profile.repeatRemindersEnabled
+                  ? `Напоминание повторяется каждые ${profile.repeatIntervalMinutes} мин и не исчезнет, пока не отметите приём.`
+                  : 'Напоминание остаётся на экране, пока не отметите «Выпить» или «Пропустить».'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {overdueDoses.map((item) => (
+              <div
+                key={`overdue_${item.key}`}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
+              >
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-[var(--text-primary)] [overflow-wrap:anywhere]">
+                    {item.medication.name}
+                  </p>
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    По расписанию в {item.scheduledTime} · {item.medication.dosePerIntake} шт.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onTakeDose(item.medication.id, selectedDate, item.scheduledTime)
+                  }
+                  className="min-h-[48px] px-4 py-2 rounded-xl bg-[var(--accent-sage)] hover:bg-[var(--accent-sage-hover)] text-[#FAF7F2] font-semibold text-sm inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <Check size={18} strokeWidth={2.5} aria-hidden="true" />
+                  <span>Выпить</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Scheduled Dose Groups */}
       {groupedByPeriod.length === 0 ? (
         <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-8 text-center">
@@ -258,6 +330,7 @@ export function TodayView({
                   const isTaken = log?.status === 'taken';
                   const isSnoozed = log?.status === 'snoozed';
                   const isSkipped = log?.status === 'skipped';
+                  const isOverdue = overdueKeySet.has(item.key);
                   const courseInfo = getCourseProgress(medication, selectedDate);
 
                   return (
@@ -266,6 +339,8 @@ export function TodayView({
                       className={`rounded-3xl border p-4 sm:p-5 transition-colors flex flex-col justify-between gap-4 min-w-0 ${
                         isTaken
                           ? 'bg-[var(--accent-sage-soft)]/70 border-[var(--accent-sage)]/40'
+                          : isOverdue
+                          ? 'bg-[var(--bg-card)] border-[var(--accent-terracotta-warm)]/65'
                           : 'bg-[var(--bg-card)] border-[var(--border-hairline)]'
                       }`}
                     >
@@ -316,7 +391,18 @@ export function TodayView({
                             </p>
                           )}
 
-                          {isSnoozed && log?.snoozedUntil && (
+                          {isOverdue && (
+                            <p className="mt-2 text-sm font-semibold text-[var(--accent-terracotta)] flex items-center gap-1.5">
+                              <BellRing size={16} className="shrink-0" aria-hidden="true" />
+                              <span>
+                                {isSnoozed && log?.snoozedUntil
+                                  ? `Время отсрочки (${log.snoozedUntil}) наступило · Ожидает отметки`
+                                  : `Время приёма (${scheduledTime}) прошло · Ожидает отметки`}
+                              </span>
+                            </p>
+                          )}
+
+                          {isSnoozed && log?.snoozedUntil && !isOverdue && (
                             <p className="mt-2 text-sm font-semibold text-[var(--accent-amber)] flex items-center gap-1.5">
                               <Clock size={16} aria-hidden="true" />
                               <span>Отложено до {log.snoozedUntil}</span>

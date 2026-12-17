@@ -16,6 +16,7 @@ import { DiaryView } from './components/DiaryView';
 import { GuidesAndSettingsView } from './components/GuidesAndSettingsView';
 import { MedicationsView } from './components/MedicationsView';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallPrompt';
 import { TodayView } from './components/TodayView';
 import {
   isNativePlatform,
@@ -23,6 +24,7 @@ import {
   type ActiveAlarmPayload,
   type NotificationPermissionReport,
 } from './services/notificationService';
+import { syncWebPushSchedule } from './services/pushService';
 import {
   clearDemoItems,
   deletePrnLog,
@@ -115,6 +117,11 @@ export default function App() {
         repeatIntervalMinutes: current.profile.repeatIntervalMinutes,
         repeatMaxCount: current.profile.repeatMaxCount,
       });
+      await syncWebPushSchedule(current.medications, current.doseLogs, {
+        repeatRemindersEnabled: current.profile.repeatRemindersEnabled,
+        repeatIntervalMinutes: current.profile.repeatIntervalMinutes,
+        repeatMaxCount: current.profile.repeatMaxCount,
+      });
     };
 
     const initNativeAndPerms = async () => {
@@ -178,6 +185,12 @@ export default function App() {
       .then(() => notificationService.checkPermissionsAndHealth())
       .then((report) => setPermReport(report))
       .catch(() => {});
+
+    syncWebPushSchedule(data.medications, data.doseLogs, {
+      repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
+      repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
+      repeatMaxCount: data.profile.repeatMaxCount,
+    }).catch(() => {});
   }, [
     data.medications,
     data.doseLogs,
@@ -378,6 +391,9 @@ export default function App() {
               );
             })}
           </nav>
+          <div className="mt-6">
+            <PWAInstallButton fullWidth />
+          </div>
         </aside>
 
         {/* Active View Content */}
@@ -548,6 +564,8 @@ export default function App() {
           onDismiss={() => setActiveAlarm(null)}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

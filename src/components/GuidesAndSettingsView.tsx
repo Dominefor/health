@@ -25,6 +25,7 @@ import {
   type NotificationPermissionReport,
 } from '../services/notificationService';
 import { validateAndParseBackup } from '../services/storageService';
+import { WebPushCard } from './WebPushCard';
 import {
   APP_VERSION,
   applyWebOtaUpdate,
@@ -894,6 +895,16 @@ export function GuidesAndSettingsView({
                 Совет: нажмите «Будильник через 5 сек» и сразу сверните приложение или выключите
                 экран — через 5 секунд телефон подаст уведомление со звуком.
               </p>
+
+              <WebPushCard
+                medications={data.medications}
+                doseLogs={data.doseLogs}
+                scheduleOptions={{
+                  repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
+                  repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
+                  repeatMaxCount: data.profile.repeatMaxCount,
+                }}
+              />
             </section>
 
             <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-6 space-y-4">

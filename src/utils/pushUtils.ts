@@ -70,6 +70,21 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+export function formatWorkerConnectionError(err: unknown, workerUrl?: string): string {
+  const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const isNetworkBlock = /load failed|failed to fetch|networkerror|network request failed|timed out/i.test(
+    msg
+  );
+
+  if (isTimeout || isNetworkBlock) {
+    const host = workerUrl ? ` (${workerUrl.replace(/^https?:\/\//, '')})` : '';
+    return `Не удалось связаться с Worker${host}. В России мобильные операторы часто блокируют домены *.workers.dev без VPN — попробуйте включить VPN для проверки или привязать свой домен в Cloudflare.`;
+  }
+
+  return msg || 'Не удалось подключиться к Cloudflare Worker. Проверьте ссылку и интернет.';
+}
+
 export function buildWebPushAlarmItems(
   medications: Medication[],
   doseLogs: DoseLog[],

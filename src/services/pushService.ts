@@ -1,6 +1,7 @@
 import type { DoseLog, Medication } from '../types/health';
 import {
   buildWebPushAlarmItems,
+  formatWorkerConnectionError,
   normalizeWorkerUrl,
   urlBase64ToUint8Array,
   type WebPushScheduleOptions,
@@ -146,6 +147,23 @@ async function waitForServiceWorkerReady(timeoutMs: number = 8000): Promise<Serv
   return Promise.race([navigator.serviceWorker.ready, timeoutPromise]);
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = 9000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function connectWebPush(
   workerUrlRaw: string,
   medications: Medication[],
@@ -179,8 +197,27 @@ export async function connectWebPush(
   const workerUrl = normalized.url;
 
   try {
-    // 1. Fetch VAPID public key from Worker
-    const keyRes = await fetch(`${workerUrl}/vapid-public-key`, { method: 'GET' });
+    // 1. Request notification permission immediately inside click gesture (iOS Safari requires zero async gap before prompt)
+    const permission =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+    if (permission !== 'granted') {
+      return {
+        ok: false,
+        error:
+          'Разрешение на уведомления не выдано. Включите уведомления для «Забота» в настройках iPhone или браузера.',
+      };
+    }
+
+    // 2. Fetch VAPID public key from Worker (with 9s timeout)
+    let keyRes: Response;
+    try {
+      keyRes = await fetchWithTimeout(`${workerUrl}/vapid-public-key`, { method: 'GET' }, 9000);
+    } catch (netErr) {
+      return { ok: false, error: formatWorkerConnectionError(netErr, workerUrl) };
+    }
+
     const keyJson = (await keyRes.json().catch(() => ({}))) as {
       ok?: boolean;
       publicKey?: string;
@@ -195,26 +232,12 @@ export async function connectWebPush(
       };
     }
 
-    // 2. Request notification permission
-    const permission =
-      Notification.permission === 'granted'
-        ? 'granted'
-        : await Notification.requestPermission();
-    if (permission !== 'granted') {
-      return {
-        ok: false,
-        error:
-          'Разрешение на уведомления не выдано. Включите уведомления для приложения в настройках устройства/браузера.',
-      };
-    }
-
     // 3. Get or create PushSubscription bound to this Worker's VAPID key
     const reg = await waitForServiceWorkerReady();
     const appServerKey = urlBase64ToUint8Array(keyJson.publicKey) as unknown as BufferSource;
     let subscription = await reg.pushManager.getSubscription();
 
     if (subscription) {
-      // Check if existing subscription used a different VAPID key; re-subscribe cleanly if needed
       const currentKey = subscription.options?.applicationServerKey;
       if (currentKey) {
         const curBytes = new Uint8Array(currentKey);
@@ -230,25 +253,45 @@ export async function connectWebPush(
     }
 
     if (!subscription) {
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey,
-      });
+      try {
+        subscription = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        });
+      } catch (subErr) {
+        const detail = subErr instanceof Error ? subErr.message : '';
+        return {
+          ok: false,
+          error: detail
+            ? `Не удалось создать Push-подписку в браузере (${detail}). Попробуйте закрыть приложение из памяти и открыть заново.`
+            : 'Не удалось создать Push-подписку в браузере.',
+        };
+      }
     }
 
     // 4. Sync upcoming schedule to Worker KV
     const prevConfig = loadWebPushConfig();
     const alarms = buildWebPushAlarmItems(medications, doseLogs, options);
 
-    const subRes = await fetch(`${workerUrl}/subscribe`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId: prevConfig.deviceId,
-        subscription: subscription.toJSON(),
-        alarms,
-      }),
-    });
+    let subRes: Response;
+    try {
+      subRes = await fetchWithTimeout(
+        `${workerUrl}/subscribe`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId: prevConfig.deviceId,
+            subscription: subscription.toJSON(),
+            alarms,
+          }),
+        },
+        9000
+      );
+    } catch (netErr) {
+      return { ok: false, error: formatWorkerConnectionError(netErr, workerUrl) };
+    }
+
     const subJson = (await subRes.json().catch(() => ({}))) as {
       ok?: boolean;
       scheduledCount?: number;
@@ -273,10 +316,7 @@ export async function connectWebPush(
   } catch (err) {
     return {
       ok: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Не удалось подключиться к Cloudflare Worker. Проверьте ссылку и интернет.',
+      error: formatWorkerConnectionError(err, workerUrl),
     };
   }
 }
@@ -348,14 +388,18 @@ export async function sendWebPushTest(
       };
     }
 
-    const res = await fetch(`${normalized.url}/test`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId: config.deviceId,
-        subscription: subscription.toJSON(),
-      }),
-    });
+    const res = await fetchWithTimeout(
+      `${normalized.url}/test`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: config.deviceId,
+          subscription: subscription.toJSON(),
+        }),
+      },
+      9000
+    );
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       return {
@@ -371,7 +415,7 @@ export async function sendWebPushTest(
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Ошибка соединения с Cloudflare Worker.',
+      message: formatWorkerConnectionError(err, normalized.url),
     };
   }
 }

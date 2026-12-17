@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { DoseLog, Medication } from '../types/health';
-import { buildWebPushAlarmItems, normalizeWorkerUrl, urlBase64ToUint8Array } from './pushUtils';
+import {
+  buildWebPushAlarmItems,
+  formatWorkerConnectionError,
+  normalizeWorkerUrl,
+  urlBase64ToUint8Array,
+} from './pushUtils';
 
 test('normalizeWorkerUrl validates and cleans workers.dev URLs', () => {
   assert.deepEqual(normalizeWorkerUrl('zabota.user.workers.dev/'), {
@@ -14,6 +19,16 @@ test('normalizeWorkerUrl validates and cleans workers.dev URLs', () => {
   });
   assert.equal(normalizeWorkerUrl('http://insecure.example.com').ok, false);
   assert.equal(normalizeWorkerUrl('').ok, false);
+});
+
+test('formatWorkerConnectionError translates Safari Load failed and timeouts into clear Russian guidance', () => {
+  const msg1 = formatWorkerConnectionError(new TypeError('Load failed'), 'https://zabota.user.workers.dev');
+  assert.match(msg1, /workers\.dev/);
+  assert.match(msg1, /VPN/);
+
+  const abortErr = new DOMException('Aborted', 'AbortError');
+  const msg2 = formatWorkerConnectionError(abortErr, 'https://zabota.user.workers.dev');
+  assert.match(msg2, /zabota\.user\.workers\.dev/);
 });
 
 test('urlBase64ToUint8Array decodes Base64URL VAPID public key', () => {

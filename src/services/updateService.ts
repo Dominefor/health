@@ -106,3 +106,76 @@ export async function applyWebOtaUpdate(
     };
   }
 }
+
+export type WebPwaUpdateStatus =
+  | { status: 'reloading'; message: string }
+  | { status: 'up_to_date'; message: string }
+  | { status: 'error'; message: string };
+
+export async function checkWebPwaUpdate(): Promise<WebPwaUpdateStatus> {
+  if (typeof navigator === 'undefined') {
+    return { status: 'up_to_date', message: 'Используется актуальная веб-версия.' };
+  }
+
+  try {
+    // Verify live reachability first with cache-busting ping to manifest
+    const pingRes = await fetch(`./manifest.webmanifest?t=${Date.now()}`, {
+      cache: 'no-store',
+    }).catch(() => null);
+
+    if (!pingRes || !pingRes.ok) {
+      return {
+        status: 'error',
+        message: 'Не удалось связаться с сервером. Проверьте подключение к интернету.',
+      };
+    }
+
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration('./');
+      if (reg) {
+        await reg.update().catch(() => {});
+
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          window.setTimeout(() => window.location.reload(), 300);
+          return {
+            status: 'reloading',
+            message: 'Найдена новая версия веб-приложения — обновляем экран...',
+          };
+        }
+
+        if (reg.installing) {
+          const worker = reg.installing;
+          const updated = await new Promise<boolean>((resolve) => {
+            const timeout = window.setTimeout(() => resolve(false), 5000);
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'installed') {
+                window.clearTimeout(timeout);
+                resolve(true);
+              }
+            });
+          });
+          if (updated) {
+            const waitingWorker = reg.waiting ?? worker;
+            waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            window.setTimeout(() => window.location.reload(), 300);
+            return {
+              status: 'reloading',
+              message: 'Загружена новая версия — перезагружаем приложение...',
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      status: 'up_to_date',
+      message: 'У вас уже открыта самая свежая веб-версия приложения.',
+    };
+  } catch {
+    return {
+      status: 'error',
+      message: 'Не удалось проверить обновление веб-версии. Попробуйте чуть позже.',
+    };
+  }
+}

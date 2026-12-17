@@ -89,6 +89,14 @@ export default function App() {
     }
   }, [data]);
 
+  // Always scroll to top when switching tabs
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [activeTab]);
+
   // Request native permissions on first launch, consume offline actions & re-sync on resume
   useEffect(() => {
     let active = true;
@@ -397,7 +405,7 @@ export default function App() {
         </aside>
 
         {/* Active View Content */}
-        <main className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(88px+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] lg:pb-10">
+        <main className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(96px+env(safe-area-inset-bottom,0px))] lg:pb-10">
           {activeTab === 'today' && (
             <TodayView
               profile={data.profile}
@@ -495,12 +503,12 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (pb-safe sits below fixed 66px row so Android nav buttons never overlap) */}
+      {/* Mobile Bottom Tab Bar (pb-nav-safe & px-2.5 clear iPhone rounded screen corners and home indicator) */}
       <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] no-print"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 pb-nav-safe bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] no-print"
         aria-label="Нижняя навигация"
       >
-        <div className="h-[66px] grid grid-cols-5 items-center px-1">
+        <div className="h-[64px] grid grid-cols-5 items-center px-2.5 sm:px-5">
           {NAV_TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -509,7 +517,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[54px] rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
+                className={`min-h-[54px] rounded-xl flex flex-col items-center justify-center gap-0.5 px-0.5 transition-colors ${
                   active
                     ? 'bg-[var(--accent-sage-soft)] text-[var(--accent-sage)] font-bold'
                     : 'text-[var(--text-secondary)] font-medium'
@@ -517,7 +525,9 @@ export default function App() {
                 aria-current={active ? 'page' : undefined}
               >
                 <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
-                <span className="text-[11px] leading-tight truncate max-w-full">{tab.label}</span>
+                <span className="text-[10.5px] sm:text-[11px] leading-tight truncate max-w-full">
+                  {tab.label}
+                </span>
               </button>
             );
           })}

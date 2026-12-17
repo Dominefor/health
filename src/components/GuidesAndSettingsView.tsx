@@ -30,8 +30,10 @@ import {
   APP_VERSION,
   applyWebOtaUpdate,
   checkLatestGitHubUpdate,
+  checkWebPwaUpdate,
   GITHUB_REPO,
   type UpdateCheckOutcome,
+  type WebPwaUpdateStatus,
 } from '../services/updateService';
 import type {
   AppData,
@@ -102,6 +104,7 @@ export function GuidesAndSettingsView({
   const [applyingOta, setApplyingOta] = useState(false);
   const [otaError, setOtaError] = useState('');
   const [updateOutcome, setUpdateOutcome] = useState<UpdateCheckOutcome | null>(null);
+  const [webPwaOutcome, setWebPwaOutcome] = useState<WebPwaUpdateStatus | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -240,6 +243,12 @@ export function GuidesAndSettingsView({
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setOtaError('');
+    if (!isNativePlatform()) {
+      const webRes = await checkWebPwaUpdate();
+      setWebPwaOutcome(webRes);
+      setCheckingUpdate(false);
+      return;
+    }
     const outcome = await checkLatestGitHubUpdate(GITHUB_REPO, APP_VERSION);
     setUpdateOutcome(outcome);
     setCheckingUpdate(false);
@@ -966,13 +975,13 @@ export function GuidesAndSettingsView({
               </div>
             </section>
 
-            {/* App Updates via GitHub Releases */}
+            {/* App Updates: Android APK (GitHub) vs Web / iPhone PWA */}
             <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-6 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2.5">
                   <RefreshCw size={22} className="text-[var(--accent-sage)]" aria-hidden="true" />
                   <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                    Обновление приложения
+                    {isNativePlatform() ? 'Обновление приложения' : 'Обновление веб-версии'}
                   </h2>
                 </div>
                 <span className="text-sm font-semibold px-3 py-1 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
@@ -981,8 +990,9 @@ export function GuidesAndSettingsView({
               </div>
 
               <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                Приложение работает полностью локально и само в интернет не выходит. Проверка и
-                загрузка обновлений с GitHub ({GITHUB_REPO}) запускаются только по нажатию кнопки.
+                {isNativePlatform()
+                  ? `Приложение работает полностью локально и само в интернет не выходит. Проверка и загрузка обновлений с GitHub (${GITHUB_REPO}) запускаются только по нажатию кнопки.`
+                  : 'Веб-приложение и версия на экране iPhone обновляются напрямую без скачивания APK. Нажмите кнопку ниже, чтобы проверить свежую версию.'}
               </p>
 
               <button
@@ -996,8 +1006,27 @@ export function GuidesAndSettingsView({
                   className={checkingUpdate ? 'animate-spin' : ''}
                   aria-hidden="true"
                 />
-                <span>{checkingUpdate ? 'Проверяем на GitHub...' : 'Проверить обновление'}</span>
+                <span>
+                  {checkingUpdate
+                    ? isNativePlatform()
+                      ? 'Проверяем на GitHub...'
+                      : 'Проверяем обновление...'
+                    : 'Проверить обновление'}
+                </span>
               </button>
+
+              {!isNativePlatform() && webPwaOutcome && (
+                <div
+                  role="status"
+                  className={`rounded-2xl p-4 text-sm font-semibold ${
+                    webPwaOutcome.status === 'error'
+                      ? 'bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)]'
+                      : 'bg-[var(--accent-sage-soft)] text-[var(--accent-sage)]'
+                  }`}
+                >
+                  {webPwaOutcome.message}
+                </div>
+              )}
 
               {updateOutcome && updateOutcome.ok === false && (
                 <div

@@ -20,12 +20,14 @@ import {
 } from 'lucide-react';
 import { CLINICAL_GUIDES } from '../data/clinicalGuides';
 import {
+  isNativePlatform,
   notificationService,
   type NotificationPermissionReport,
 } from '../services/notificationService';
 import { validateAndParseBackup } from '../services/storageService';
 import {
   APP_VERSION,
+  applyWebOtaUpdate,
   checkLatestGitHubUpdate,
   GITHUB_REPO,
   type UpdateCheckOutcome,
@@ -96,6 +98,8 @@ export function GuidesAndSettingsView({
   const [restoreSuccess, setRestoreSuccess] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingOta, setApplyingOta] = useState(false);
+  const [otaError, setOtaError] = useState('');
   const [updateOutcome, setUpdateOutcome] = useState<UpdateCheckOutcome | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -234,9 +238,20 @@ export function GuidesAndSettingsView({
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
+    setOtaError('');
     const outcome = await checkLatestGitHubUpdate(GITHUB_REPO, APP_VERSION);
     setUpdateOutcome(outcome);
     setCheckingUpdate(false);
+  };
+
+  const handleApplyWebOta = async (zipUrl: string, version: string) => {
+    setApplyingOta(true);
+    setOtaError('');
+    const res = await applyWebOtaUpdate(zipUrl, version);
+    if (!res.ok) {
+      setOtaError((res as { ok: false; errorMessage: string }).errorMessage);
+    }
+    setApplyingOta(false);
   };
 
   return (
@@ -955,14 +970,14 @@ export function GuidesAndSettingsView({
               </div>
 
               <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                Приложение работает полностью локально. По нажатию кнопки оно проверит выход
-                новой сборки APK на GitHub ({GITHUB_REPO}).
+                Приложение работает полностью локально и само в интернет не выходит. Проверка и
+                загрузка обновлений с GitHub ({GITHUB_REPO}) запускаются только по нажатию кнопки.
               </p>
 
               <button
                 type="button"
                 onClick={handleCheckUpdate}
-                disabled={checkingUpdate}
+                disabled={checkingUpdate || applyingOta}
                 className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] disabled:opacity-70 text-[var(--text-primary)] font-semibold text-base inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <RefreshCw
@@ -1012,8 +1027,8 @@ export function GuidesAndSettingsView({
                     className="rounded-2xl bg-[var(--accent-amber-soft)] border border-[var(--accent-terracotta)]/30 p-4 space-y-3"
                   >
                     <p className="text-sm font-semibold text-[var(--text-primary)]">
-                      Вышла версия {updateOutcome.result.latestVersion}, но файл APK ещё загружается
-                      в релиз. Откройте страницу релизов чуть позже:
+                      Вышла версия {updateOutcome.result.latestVersion}, но файлы обновления ещё
+                      загружаются в релиз. Откройте страницу релизов чуть позже:
                     </p>
                     <a
                       href={updateOutcome.result.releaseUrl}
@@ -1030,7 +1045,7 @@ export function GuidesAndSettingsView({
               {updateOutcome &&
                 updateOutcome.ok === true &&
                 updateOutcome.result.status === 'update_available' &&
-                updateOutcome.result.apkUrl && (
+                (updateOutcome.result.otaUrl || updateOutcome.result.apkUrl) && (
                   <div
                     role="status"
                     className="rounded-2xl bg-[var(--accent-terracotta-soft)] border border-[var(--accent-terracotta)]/40 p-4 space-y-3"
@@ -1038,9 +1053,6 @@ export function GuidesAndSettingsView({
                     <div className="space-y-1">
                       <p className="text-base font-bold text-[var(--text-primary)]">
                         Доступна новая версия: {updateOutcome.result.latestVersion}
-                        {updateOutcome.result.apkSizeMb
-                          ? ` (${updateOutcome.result.apkSizeMb} МБ)`
-                          : ''}
                       </p>
                       {updateOutcome.result.notes && (
                         <p className="text-sm text-[var(--text-secondary)] whitespace-pre-line">
@@ -1049,22 +1061,75 @@ export function GuidesAndSettingsView({
                       )}
                     </div>
 
-                    <a
-                      href={updateOutcome.result.apkUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      download={updateOutcome.result.apkName}
-                      className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--accent-sage)] hover:bg-[var(--accent-sage-hover)] text-[#FAF7F2] font-semibold text-base inline-flex items-center justify-center gap-2"
-                    >
-                      <Download size={20} aria-hidden="true" />
-                      <span>Скачать обновление (.apk)</span>
-                    </a>
+                    {otaError && (
+                      <p className="text-sm font-semibold text-[var(--accent-terracotta)]">
+                        {otaError}
+                      </p>
+                    )}
 
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                      После скачивания откройте файл из шторки уведомлений или папки «Загрузки»
-                      и нажмите «Установить». Перед установкой рекомендуем сохранить резервную копию
-                      выше.
-                    </p>
+                    {isNativePlatform() &&
+                      updateOutcome.result.otaUrl &&
+                      !updateOutcome.result.requiresApkUpgrade && (
+                        <button
+                          type="button"
+                          disabled={applyingOta}
+                          onClick={() =>
+                            handleApplyWebOta(
+                              updateOutcome.result.otaUrl!,
+                              updateOutcome.result.latestVersion
+                            )
+                          }
+                          className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--accent-sage)] hover:bg-[var(--accent-sage-hover)] disabled:opacity-70 text-[#FAF7F2] font-semibold text-base inline-flex items-center justify-center gap-2"
+                        >
+                          <RefreshCw
+                            size={19}
+                            className={applyingOta ? 'animate-spin' : ''}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {applyingOta
+                              ? 'Обновляем интерфейс...'
+                              : `Обновить без переустановки (${updateOutcome.result.otaSizeMb} МБ)`}
+                          </span>
+                        </button>
+                      )}
+
+                    {updateOutcome.result.apkUrl && (
+                      <>
+                        <a
+                          href={updateOutcome.result.apkUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download={updateOutcome.result.apkName}
+                          className={`w-full min-h-[48px] px-5 py-3 rounded-2xl font-semibold text-sm inline-flex items-center justify-center gap-2 ${
+                            isNativePlatform() &&
+                            updateOutcome.result.otaUrl &&
+                            !updateOutcome.result.requiresApkUpgrade
+                              ? 'bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                              : 'bg-[var(--accent-sage)] hover:bg-[var(--accent-sage-hover)] text-[#FAF7F2] text-base'
+                          }`}
+                        >
+                          <Download size={19} aria-hidden="true" />
+                          <span>
+                            {isNativePlatform() &&
+                            updateOutcome.result.otaUrl &&
+                            !updateOutcome.result.requiresApkUpgrade
+                              ? `Или скачать ${updateOutcome.result.apkName || 'zabota.apk'} (${updateOutcome.result.apkSizeMb} МБ)`
+                              : `Скачать обновление ${updateOutcome.result.apkName || 'zabota.apk'}${
+                                  updateOutcome.result.apkSizeMb
+                                    ? ` (${updateOutcome.result.apkSizeMb} МБ)`
+                                    : ''
+                                }`}
+                          </span>
+                        </a>
+
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                          При установке APK, если появится окно «Google Play Защита», нажмите
+                          «Подробнее» → «Всё равно установить». Перед обновлением APK рекомендуем
+                          сохранить резервную копию (JSON) выше.
+                        </p>
+                      </>
+                    )}
                   </div>
                 )}
             </section>

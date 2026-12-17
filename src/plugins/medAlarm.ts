@@ -59,6 +59,10 @@ export interface MedAlarmPluginInterface {
   sendInstantNotification(options: { item: NativeMedAlarmItem }): Promise<void>;
   scheduleTestAlarm(options: { item: NativeMedAlarmItem }): Promise<void>;
   consumePendingActions(): Promise<{ actions: PendingNativeAction[] }>;
+  downloadWebBundle(options: { zipUrl: string; version: string }): Promise<{
+    path: string;
+    version: string;
+  }>;
   addListener(
     eventName: 'medAlarmFired' | 'medAlarmTapped',
     listenerFunc: (item: NativeMedAlarmItem) => void

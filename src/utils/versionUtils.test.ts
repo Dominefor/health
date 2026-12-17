@@ -5,6 +5,7 @@ import {
   evaluateUpdateRelease,
   normalizeVersion,
   selectApkReleaseAsset,
+  selectWebOtaAsset,
 } from './versionUtils';
 
 test('normalizeVersion strips leading v and pre-release metadata', () => {
@@ -25,31 +26,79 @@ test('selectApkReleaseAsset picks preferred zabota APK asset', () => {
     { name: 'checksums.txt', browser_download_url: 'https://example.com/c.txt', size: 100 },
     { name: 'other.apk', browser_download_url: 'https://example.com/o.apk', size: 4000000 },
     {
-      name: 'zabota-o-zdorovie-v1.0.5.apk',
-      browser_download_url: 'https://example.com/z.apk',
+      name: 'zabota.apk',
+      browser_download_url: 'https://example.com/zabota.apk',
       size: 4800000,
     },
   ]);
-  assert.equal(asset?.name, 'zabota-o-zdorovie-v1.0.5.apk');
+  assert.equal(asset?.name, 'zabota.apk');
 });
 
-test('evaluateUpdateRelease detects update_available, up_to_date, and no_apk_asset', () => {
-  const available = evaluateUpdateRelease('1.0.3', {
-    tag_name: 'v1.0.5',
-    html_url: 'https://github.com/Dominefor/health/releases/tag/v1.0.5',
-    published_at: '2026-12-17T10:00:00Z',
-    body: 'Исправлены отступы и уведомления',
-    assets: [
-      {
-        name: 'zabota-o-zdorovie-v1.0.5.apk',
-        browser_download_url: 'https://github.com/Dominefor/health/releases/download/v1.0.5/zabota.apk',
-        size: 5242880,
-      },
-    ],
-  });
-  assert.equal(available.status, 'update_available');
-  assert.equal(available.latestVersion, '1.0.5');
-  assert.equal(available.apkSizeMb, '5.0');
+test('selectWebOtaAsset extracts nativeSchema from zabota-web-nsN.zip', () => {
+  const match = selectWebOtaAsset([
+    { name: 'zabota.apk', browser_download_url: 'https://example.com/zabota.apk', size: 4800000 },
+    {
+      name: 'zabota-web-ns2.zip',
+      browser_download_url: 'https://example.com/zabota-web-ns2.zip',
+      size: 512000,
+    },
+  ]);
+  assert.equal(match?.asset.name, 'zabota-web-ns2.zip');
+  assert.equal(match?.nativeSchema, 2);
+});
+
+test('evaluateUpdateRelease detects light OTA when nativeSchema matches, and requires APK when nativeSchema bumps', () => {
+  const lightOta = evaluateUpdateRelease(
+    '1.0.3',
+    {
+      tag_name: 'v1.0.5',
+      html_url: 'https://github.com/Dominefor/health/releases/tag/v1.0.5',
+      published_at: '2026-12-17T10:00:00Z',
+      body: 'Исправлены отступы и уведомления',
+      assets: [
+        {
+          name: 'zabota.apk',
+          browser_download_url: 'https://github.com/Dominefor/health/releases/download/v1.0.5/zabota.apk',
+          size: 5242880,
+        },
+        {
+          name: 'zabota-web-ns1.zip',
+          browser_download_url: 'https://github.com/Dominefor/health/releases/download/v1.0.5/zabota-web-ns1.zip',
+          size: 420000,
+        },
+      ],
+    },
+    1
+  );
+  assert.equal(lightOta.status, 'update_available');
+  assert.equal(lightOta.latestVersion, '1.0.5');
+  assert.equal(lightOta.apkSizeMb, '5.0');
+  assert.equal(lightOta.otaName, 'zabota-web-ns1.zip');
+  assert.equal(lightOta.requiresApkUpgrade, false);
+
+  const nativeBump = evaluateUpdateRelease(
+    '1.0.3',
+    {
+      tag_name: 'v1.0.8',
+      html_url: 'https://github.com/Dominefor/health/releases/tag/v1.0.8',
+      assets: [
+        {
+          name: 'zabota.apk',
+          browser_download_url: 'https://github.com/Dominefor/health/releases/download/v1.0.8/zabota.apk',
+          size: 5242880,
+        },
+        {
+          name: 'zabota-web-ns2.zip',
+          browser_download_url: 'https://github.com/Dominefor/health/releases/download/v1.0.8/zabota-web-ns2.zip',
+          size: 450000,
+        },
+      ],
+    },
+    1
+  );
+  assert.equal(nativeBump.status, 'update_available');
+  assert.equal(nativeBump.requiresApkUpgrade, true);
+  assert.equal(nativeBump.otaUrl, undefined);
 
   const upToDate = evaluateUpdateRelease('1.0.5', {
     tag_name: 'v1.0.5',

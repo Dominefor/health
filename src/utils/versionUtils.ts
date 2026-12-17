@@ -16,6 +16,11 @@ export interface GitHubReleaseResponse {
   assets?: GitHubReleaseAsset[];
 }
 
+export interface WebOtaAssetMatch {
+  asset: GitHubReleaseAsset;
+  nativeSchema: number;
+}
+
 export interface UpdateCheckResult {
   status: 'up_to_date' | 'update_available' | 'no_apk_asset';
   currentVersion: string;
@@ -24,6 +29,11 @@ export interface UpdateCheckResult {
   apkUrl?: string;
   apkName?: string;
   apkSizeMb?: string;
+  otaUrl?: string;
+  otaName?: string;
+  otaSizeMb?: string;
+  otaNativeSchema?: number;
+  requiresApkUpgrade?: boolean;
   publishedAt?: string;
   notes?: string;
 }
@@ -72,13 +82,29 @@ export function selectApkReleaseAsset(assets: GitHubReleaseAsset[] = []): GitHub
   return preferred ?? apkAssets[0];
 }
 
+export function selectWebOtaAsset(assets: GitHubReleaseAsset[] = []): WebOtaAssetMatch | null {
+  for (const asset of assets) {
+    if (!asset.browser_download_url) continue;
+    const match = asset.name.match(/^zabota-web-ns(\d+)\.zip$/i);
+    if (match) {
+      const nativeSchema = Number.parseInt(match[1], 10);
+      if (Number.isFinite(nativeSchema) && nativeSchema > 0) {
+        return { asset, nativeSchema };
+      }
+    }
+  }
+  return null;
+}
+
 export function evaluateUpdateRelease(
   currentVersion: string,
-  release: GitHubReleaseResponse
+  release: GitHubReleaseResponse,
+  currentNativeSchema: number = 1
 ): UpdateCheckResult {
   const normalizedCurrent = normalizeVersion(currentVersion);
   const normalizedLatest = normalizeVersion(release.tag_name || release.name || '0.0.0');
   const apkAsset = selectApkReleaseAsset(release.assets);
+  const otaMatch = selectWebOtaAsset(release.assets);
 
   const cmp = compareVersions(normalizedLatest, normalizedCurrent);
   if (cmp <= 0) {
@@ -92,7 +118,9 @@ export function evaluateUpdateRelease(
     };
   }
 
-  if (!apkAsset) {
+  const otaCompatible = Boolean(otaMatch && otaMatch.nativeSchema <= currentNativeSchema);
+
+  if (!apkAsset && !otaCompatible) {
     return {
       status: 'no_apk_asset',
       currentVersion: normalizedCurrent,
@@ -103,16 +131,25 @@ export function evaluateUpdateRelease(
     };
   }
 
-  const sizeMb = (apkAsset.size / (1024 * 1024)).toFixed(1);
+  const apkSizeMb = apkAsset ? (apkAsset.size / (1024 * 1024)).toFixed(1) : undefined;
+  const otaSizeMb =
+    otaCompatible && otaMatch
+      ? Math.max(0.1, otaMatch.asset.size / (1024 * 1024)).toFixed(1)
+      : undefined;
 
   return {
     status: 'update_available',
     currentVersion: normalizedCurrent,
     latestVersion: normalizedLatest,
     releaseUrl: release.html_url,
-    apkUrl: apkAsset.browser_download_url,
-    apkName: apkAsset.name,
-    apkSizeMb: sizeMb,
+    apkUrl: apkAsset?.browser_download_url,
+    apkName: apkAsset?.name,
+    apkSizeMb,
+    otaUrl: otaCompatible && otaMatch ? otaMatch.asset.browser_download_url : undefined,
+    otaName: otaCompatible && otaMatch ? otaMatch.asset.name : undefined,
+    otaSizeMb,
+    otaNativeSchema: otaCompatible && otaMatch ? otaMatch.nativeSchema : undefined,
+    requiresApkUpgrade: !otaCompatible,
     publishedAt: release.published_at,
     notes: release.body,
   };

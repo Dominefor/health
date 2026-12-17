@@ -775,6 +775,151 @@ public class MedAlarmPlugin extends Plugin {
         }
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void downloadWebBundle(PluginCall call) {
+        String zipUrl = call.getString("zipUrl", "");
+        String rawVersion = call.getString("version", "latest");
+        if (zipUrl == null ||
+            (!zipUrl.startsWith("https://github.com/") &&
+             !zipUrl.startsWith("https://objects.githubusercontent.com/") &&
+             !zipUrl.startsWith("https://release-assets.githubusercontent.com/"))) {
+            call.reject("Недопустимый адрес обновления.");
+            return;
+        }
+        String safeVersion = (rawVersion == null ? "latest" : rawVersion).replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (safeVersion.isEmpty()) safeVersion = "latest";
+        final String versionTag = safeVersion;
+        final Context ctx = getContext().getApplicationContext();
+
+        java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+            java.io.File otaRoot = new java.io.File(ctx.getFilesDir(), "web_ota");
+            java.io.File stagingDir = new java.io.File(otaRoot, "staging_" + versionTag);
+            java.io.File activeDir = new java.io.File(otaRoot, "active_" + versionTag);
+            java.io.File zipFile = new java.io.File(otaRoot, "bundle_" + versionTag + ".zip");
+
+            try {
+                deleteRecursive(stagingDir);
+                if (!otaRoot.exists()) otaRoot.mkdirs();
+                stagingDir.mkdirs();
+
+                // Download ZIP following GitHub redirects manually up to 5 hops
+                String currentUrl = zipUrl;
+                java.net.HttpURLConnection conn = null;
+                for (int hop = 0; hop < 5; hop++) {
+                    java.net.URL url = new java.net.URL(currentUrl);
+                    conn = (java.net.HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) {
+                            throw new java.io.IOException("Empty redirect location");
+                        }
+                        currentUrl = loc;
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        conn.disconnect();
+                        throw new java.io.IOException("HTTP status " + code);
+                    }
+                    break;
+                }
+                if (conn == null) throw new java.io.IOException("Connection failed");
+
+                try (java.io.InputStream in = new java.io.BufferedInputStream(conn.getInputStream());
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(zipFile)) {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+
+                // Safely extract ZIP with Zip Slip guard
+                String canonicalStaging = stagingDir.getCanonicalPath() + java.io.File.separator;
+                try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(
+                        new java.io.BufferedInputStream(new java.io.FileInputStream(zipFile)))) {
+                    java.util.zip.ZipEntry entry;
+                    byte[] buf = new byte[8192];
+                    while ((entry = zis.getNextEntry()) != null) {
+                        java.io.File outFile = new java.io.File(stagingDir, entry.getName());
+                        String canonicalOut = outFile.getCanonicalPath();
+                        if (!canonicalOut.startsWith(canonicalStaging)) {
+                            throw new SecurityException("Blocked unsafe ZIP entry");
+                        }
+                        if (entry.isDirectory()) {
+                            outFile.mkdirs();
+                        } else {
+                            java.io.File parent = outFile.getParentFile();
+                            if (parent != null && !parent.exists()) parent.mkdirs();
+                            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                                int len;
+                                while ((len = zis.read(buf)) > 0) {
+                                    fos.write(buf, 0, len);
+                                }
+                            }
+                        }
+                        zis.closeEntry();
+                    }
+                } finally {
+                    if (zipFile.exists()) zipFile.delete();
+                }
+
+                java.io.File indexFile = new java.io.File(stagingDir, "index.html");
+                java.io.File assetsDir = new java.io.File(stagingDir, "assets");
+                if (!indexFile.exists() || !assetsDir.isDirectory()) {
+                    deleteRecursive(stagingDir);
+                    call.reject("Архив обновления повреждён (нет index.html).");
+                    return;
+                }
+
+                deleteRecursive(activeDir);
+                if (!stagingDir.renameTo(activeDir)) {
+                    deleteRecursive(stagingDir);
+                    call.reject("Не удалось подготовить папку обновления.");
+                    return;
+                }
+
+                // Clean up older active_* directories
+                java.io.File[] children = otaRoot.listFiles();
+                if (children != null) {
+                    for (java.io.File f : children) {
+                        if (f.isDirectory() && f.getName().startsWith("active_") && !f.getName().equals(activeDir.getName())) {
+                            deleteRecursive(f);
+                        }
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("path", activeDir.getAbsolutePath());
+                ret.put("version", versionTag);
+                call.resolve(ret);
+            } catch (Exception e) {
+                deleteRecursive(stagingDir);
+                if (zipFile.exists()) zipFile.delete();
+                call.reject("Не удалось загрузить обновление: " + e.getMessage());
+            }
+        });
+    }
+
+    private static void deleteRecursive(java.io.File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            java.io.File[] files = target.listFiles();
+            if (files != null) {
+                for (java.io.File child : files) {
+                    deleteRecursive(child);
+                }
+            }
+        }
+        target.delete();
+    }
 }
 `;
 
@@ -797,16 +942,59 @@ function main() {
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MedAlarmPlugin.java'), MED_ALARM_PLUGIN_JAVA);
 
   // Register MedAlarmPlugin in MainActivity.java BEFORE super.onCreate(savedInstanceState)
+  // Also ensure APK upgrades clear stale OTA paths and broken OTA directories fall back cleanly.
   const mainActivityContent = `package ${APP_ID};
 
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
 
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ensureSafeWebBundlePath();
         registerPlugin(MedAlarmPlugin.class);
         super.onCreate(savedInstanceState);
+    }
+
+    private void ensureSafeWebBundlePath() {
+        try {
+            SharedPreferences appPrefs = MedAlarmHelper.getPrefs(this);
+            SharedPreferences capPrefs = getSharedPreferences("CapWebViewSettings", Context.MODE_PRIVATE);
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long currentCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? pi.getLongVersionCode()
+                : pi.versionCode;
+            long savedCode = appPrefs.getLong("last_apk_version_code", -1L);
+            if (savedCode != currentCode) {
+                capPrefs.edit().remove("serverBasePath").commit();
+                appPrefs.edit().putLong("last_apk_version_code", currentCode).commit();
+                deleteDir(new File(getFilesDir(), "web_ota"));
+                return;
+            }
+            String customPath = capPrefs.getString("serverBasePath", null);
+            if (customPath != null && !customPath.isEmpty() && !customPath.equals("public")) {
+                File idx = new File(customPath, "index.html");
+                if (!idx.exists()) {
+                    capPrefs.edit().remove("serverBasePath").commit();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static void deleteDir(File dir) {
+        if (dir == null || !dir.exists()) return;
+        if (dir.isDirectory()) {
+            File[] children = dir.listFiles();
+            if (children != null) {
+                for (File c : children) deleteDir(c);
+            }
+        }
+        dir.delete();
     }
 }
 `;
@@ -848,7 +1036,7 @@ public class MainActivity extends BridgeActivity {
   }
   fs.writeFileSync(MANIFEST_PATH, xml);
 
-  // Stamp app versionCode & versionName into android/app/build.gradle if env vars provided
+  // Stamp versionCode, versionName, and release signingConfigs into android/app/build.gradle
   if (fs.existsSync(GRADLE_PATH)) {
     let gradle = fs.readFileSync(GRADLE_PATH, 'utf8');
     if (process.env.APP_VERSION_CODE) {
@@ -863,10 +1051,39 @@ public class MainActivity extends BridgeActivity {
         `versionName "${process.env.APP_VERSION}"`
       );
     }
+
+    if (!gradle.includes('signingConfigs {')) {
+      gradle = gradle.replace(
+        /buildTypes\s*\{/,
+        `signingConfigs {
+        release {
+            def ksPath = System.getenv("KEYSTORE_FILE")
+            if (ksPath != null && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {`
+      );
+    }
+    if (!gradle.includes('signingConfig signingConfigs.release')) {
+      gradle = gradle.replace(
+        /buildTypes\s*\{\s*release\s*\{/,
+        `buildTypes {
+        release {
+            if (System.getenv("KEYSTORE_FILE")) {
+                signingConfig signingConfigs.release
+            }`
+      );
+    }
     fs.writeFileSync(GRADLE_PATH, gradle);
   }
 
-  console.log('Successfully patched Android native MedAlarm engine.');
+  console.log('Successfully patched Android native MedAlarm + OTA + Release signing.');
 }
 
 main();

@@ -1,3 +1,5 @@
+import { Capacitor, WebView } from '@capacitor/core';
+import { MedAlarm } from '../plugins/medAlarm';
 import {
   evaluateUpdateRelease,
   type GitHubReleaseResponse,
@@ -6,6 +8,8 @@ import {
 
 export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || '1.0.0';
 export const GITHUB_REPO: string = import.meta.env.VITE_GITHUB_REPO || 'Dominefor/health';
+export const NATIVE_SCHEMA_VERSION: number =
+  Number.parseInt(import.meta.env.VITE_NATIVE_SCHEMA || '1', 10) || 1;
 
 export type UpdateCheckOutcome =
   | { ok: true; result: UpdateCheckResult }
@@ -13,7 +17,8 @@ export type UpdateCheckOutcome =
 
 export async function checkLatestGitHubUpdate(
   repo: string = GITHUB_REPO,
-  currentVersion: string = APP_VERSION
+  currentVersion: string = APP_VERSION,
+  currentNativeSchema: number = NATIVE_SCHEMA_VERSION
 ): Promise<UpdateCheckOutcome> {
   const cleanRepo = repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
   const releasesPageUrl = `https://github.com/${cleanRepo}/releases`;
@@ -59,7 +64,7 @@ export async function checkLatestGitHubUpdate(
     }
 
     const release = (await response.json()) as GitHubReleaseResponse;
-    const result = evaluateUpdateRelease(currentVersion, release);
+    const result = evaluateUpdateRelease(currentVersion, release, currentNativeSchema);
     return { ok: true, result };
   } catch (err) {
     const isTimeout = err instanceof DOMException && err.name === 'AbortError';
@@ -72,5 +77,32 @@ export async function checkLatestGitHubUpdate(
     };
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+export async function applyWebOtaUpdate(
+  zipUrl: string,
+  version: string
+): Promise<{ ok: true } | { ok: false; errorMessage: string }> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return {
+      ok: false,
+      errorMessage: 'Быстрое обновление экрана доступно только в приложении Android.',
+    };
+  }
+
+  try {
+    const staged = await MedAlarm.downloadWebBundle({ zipUrl, version });
+    await WebView.setServerBasePath({ path: staged.path });
+    await WebView.persistServerBasePath();
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      errorMessage: msg
+        ? `Не удалось применить лёгкое обновление: ${msg}. Можно скачать файл zabota.apk вручную ниже.`
+        : 'Не удалось применить лёгкое обновление. Попробуйте скачать zabota.apk вручную ниже.',
+    };
   }
 }

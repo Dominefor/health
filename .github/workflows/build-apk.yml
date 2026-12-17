@@ -33,13 +33,16 @@ jobs:
           npm install @capacitor/android@^9
           npm install -D @capacitor/cli@^9
 
-      - name: Собираем веб-версию
+      - name: Собираем веб-версию и лёгкий архив обновления (OTA)
         env:
           VITE_APP_VERSION: 1.0.${{ github.run_number }}
           VITE_GITHUB_REPO: ${{ github.repository }}
-        run: npm run build
+          VITE_NATIVE_SCHEMA: '1'
+        run: |
+          npm run build
+          (cd dist && zip -r ../zabota-web-ns1.zip . -x "assets/aistudio/*")
 
-      - name: Создаём Android-проект, настраиваем будильники и права
+      - name: Создаём Android-проект, настраиваем будильники, OTA и release-подпись
         env:
           APP_VERSION: 1.0.${{ github.run_number }}
           APP_VERSION_CODE: ${{ github.run_number }}
@@ -50,20 +53,53 @@ jobs:
           node scripts/patch-android-notifications.mjs
           npx cap sync android
 
-      - name: Восстанавливаем ключ подписи debug APK (чтобы обновления ставились поверх старой версии)
+      - name: Кэшируем запасной release-ключ (если не задан GitHub Secret ANDROID_KEYSTORE_BASE64)
+        if: ${{ env.HAS_KEYSTORE_SECRET != 'true' }}
+        env:
+          HAS_KEYSTORE_SECRET: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         uses: actions/cache@v6
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+          path: .release-keystore
+          key: android-release-keystore-v1
 
-      - name: Собираем APK файл
+      - name: Настраиваем постоянный Release-ключ и собираем zabota.apk
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          mkdir -p .release-keystore
+          if [ -n "$SECRET_KEYSTORE_B64" ]; then
+            echo "$SECRET_KEYSTORE_B64" | base64 -d > .release-keystore/zabota-release.jks
+            export KEYSTORE_FILE="$(pwd)/.release-keystore/zabota-release.jks"
+            export KEYSTORE_PASSWORD="${SECRET_KEYSTORE_PASS}"
+            export KEY_ALIAS="${SECRET_KEY_ALIAS:-zabota}"
+            export KEY_PASSWORD="${SECRET_KEY_PASS:-$SECRET_KEYSTORE_PASS}"
+            echo "Используется постоянный release-ключ из GitHub Secrets."
+          else
+            if [ ! -f ".release-keystore/zabota-release.jks" ]; then
+              keytool -genkeypair -v \
+                -keystore .release-keystore/zabota-release.jks \
+                -alias zabota \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "ZabotaRelease2026!" \
+                -keypass "ZabotaRelease2026!" \
+                -dname "CN=Zabota Health, OU=Mobile, O=Zabota, L=Ekaterinburg, C=RU"
+            fi
+            export KEYSTORE_FILE="$(pwd)/.release-keystore/zabota-release.jks"
+            export KEYSTORE_PASSWORD="ZabotaRelease2026!"
+            export KEY_ALIAS="zabota"
+            export KEY_PASSWORD="ZabotaRelease2026!"
+            echo "Используется кэшированный release-ключ (для вечного хранения добавьте ANDROID_KEYSTORE_BASE64 в GitHub Secrets)."
+          fi
+
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
           cd ..
-          cp android/app/build/outputs/apk/debug/app-debug.apk zabota.apk
+          cp android/app/build/outputs/apk/release/app-release.apk zabota.apk
 
       - name: Выгружаем готовый APK в артефакты сборки
         uses: actions/upload-artifact@v7
@@ -71,17 +107,16 @@ jobs:
           name: zabota-apk
           path: zabota.apk
 
-      - name: Публикуем релиз с APK на GitHub (для проверки обновлений в приложении)
+      - name: Публикуем релиз с zabota.apk и лёгким OTA-архивом на GitHub
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION: 1.0.${{ github.run_number }}
         run: |
-          APK_FILE="zabota.apk"
           if gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
-            gh release upload "v${APP_VERSION}" "${APK_FILE}" --clobber
+            gh release upload "v${APP_VERSION}" zabota.apk zabota-web-ns1.zip --clobber
           else
-            gh release create "v${APP_VERSION}" "${APK_FILE}" \
+            gh release create "v${APP_VERSION}" zabota.apk zabota-web-ns1.zip \
               --title "Версия ${APP_VERSION}" \
-              --notes "Автоматическая сборка Android APK (сборка #${{ github.run_number }})." \
+              --notes "Сборка Release APK (zabota.apk) и лёгкого обновления экрана (zabota-web-ns1.zip), сборка #${{ github.run_number }}." \
               --latest
           fi

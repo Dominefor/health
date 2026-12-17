@@ -4,9 +4,11 @@ import {
   BookOpen,
   Download,
   Edit3,
+  ExternalLink,
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
@@ -22,6 +24,12 @@ import {
   type NotificationPermissionReport,
 } from '../services/notificationService';
 import { validateAndParseBackup } from '../services/storageService';
+import {
+  APP_VERSION,
+  checkLatestGitHubUpdate,
+  GITHUB_REPO,
+  type UpdateCheckOutcome,
+} from '../services/updateService';
 import type {
   AppData,
   ClinicalGuide,
@@ -75,6 +83,8 @@ export function GuidesAndSettingsView({
   const [pendingRestore, setPendingRestore] = useState<AppData | null>(null);
   const [restoreSuccess, setRestoreSuccess] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateOutcome, setUpdateOutcome] = useState<UpdateCheckOutcome | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -195,6 +205,13 @@ export function GuidesAndSettingsView({
     if (report.displayPermission === 'granted') {
       onUpdateProfile({ browserNotificationsEnabled: true });
     }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    const outcome = await checkLatestGitHubUpdate(GITHUB_REPO, APP_VERSION);
+    setUpdateOutcome(outcome);
+    setCheckingUpdate(false);
   };
 
   return (
@@ -790,6 +807,135 @@ export function GuidesAndSettingsView({
                   aria-label="Выбрать файл резервной копии JSON"
                 />
               </div>
+            </section>
+
+            {/* App Updates via GitHub Releases */}
+            <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <RefreshCw size={22} className="text-[var(--accent-sage)]" aria-hidden="true" />
+                  <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+                    Обновление приложения
+                  </h2>
+                </div>
+                <span className="text-sm font-semibold px-3 py-1 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                  Версия {APP_VERSION}
+                </span>
+              </div>
+
+              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                Приложение работает полностью локально. По нажатию кнопки оно проверит выход
+                новой сборки APK на GitHub ({GITHUB_REPO}).
+              </p>
+
+              <button
+                type="button"
+                onClick={handleCheckUpdate}
+                disabled={checkingUpdate}
+                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] disabled:opacity-70 text-[var(--text-primary)] font-semibold text-base inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <RefreshCw
+                  size={18}
+                  className={checkingUpdate ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+                <span>{checkingUpdate ? 'Проверяем на GitHub...' : 'Проверить обновление'}</span>
+              </button>
+
+              {updateOutcome && updateOutcome.ok === false && (
+                <div
+                  role="status"
+                  className="rounded-2xl bg-[var(--accent-amber-soft)] border border-[var(--accent-terracotta)]/30 p-4 space-y-3"
+                >
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    {updateOutcome.errorMessage}
+                  </p>
+                  <a
+                    href={updateOutcome.releasesPageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center gap-2"
+                  >
+                    <ExternalLink size={17} aria-hidden="true" />
+                    <span>Открыть релизы на GitHub</span>
+                  </a>
+                </div>
+              )}
+
+              {updateOutcome &&
+                updateOutcome.ok === true &&
+                updateOutcome.result.status === 'up_to_date' && (
+                  <div
+                    role="status"
+                    className="rounded-2xl bg-[var(--accent-sage-soft)] p-4 text-sm font-semibold text-[var(--accent-sage)]"
+                  >
+                    У вас установлена актуальная версия ({updateOutcome.result.currentVersion}).
+                  </div>
+                )}
+
+              {updateOutcome &&
+                updateOutcome.ok === true &&
+                updateOutcome.result.status === 'no_apk_asset' && (
+                  <div
+                    role="status"
+                    className="rounded-2xl bg-[var(--accent-amber-soft)] border border-[var(--accent-terracotta)]/30 p-4 space-y-3"
+                  >
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
+                      Вышла версия {updateOutcome.result.latestVersion}, но файл APK ещё загружается
+                      в релиз. Откройте страницу релизов чуть позже:
+                    </p>
+                    <a
+                      href={updateOutcome.result.releaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center gap-2"
+                    >
+                      <ExternalLink size={17} aria-hidden="true" />
+                      <span>Открыть релиз {updateOutcome.result.latestVersion}</span>
+                    </a>
+                  </div>
+                )}
+
+              {updateOutcome &&
+                updateOutcome.ok === true &&
+                updateOutcome.result.status === 'update_available' &&
+                updateOutcome.result.apkUrl && (
+                  <div
+                    role="status"
+                    className="rounded-2xl bg-[var(--accent-terracotta-soft)] border border-[var(--accent-terracotta)]/40 p-4 space-y-3"
+                  >
+                    <div className="space-y-1">
+                      <p className="text-base font-bold text-[var(--text-primary)]">
+                        Доступна новая версия: {updateOutcome.result.latestVersion}
+                        {updateOutcome.result.apkSizeMb
+                          ? ` (${updateOutcome.result.apkSizeMb} МБ)`
+                          : ''}
+                      </p>
+                      {updateOutcome.result.notes && (
+                        <p className="text-sm text-[var(--text-secondary)] whitespace-pre-line">
+                          {updateOutcome.result.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <a
+                      href={updateOutcome.result.apkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={updateOutcome.result.apkName}
+                      className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--accent-sage)] hover:bg-[var(--accent-sage-hover)] text-[#FAF7F2] font-semibold text-base inline-flex items-center justify-center gap-2"
+                    >
+                      <Download size={20} aria-hidden="true" />
+                      <span>Скачать обновление (.apk)</span>
+                    </a>
+
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      После скачивания откройте файл из шторки уведомлений или папки «Загрузки»
+                      и нажмите «Установить». Перед установкой рекомендуем сохранить резервную копию
+                      выше.
+                    </p>
+                  </div>
+                )}
             </section>
           </div>
         </div>

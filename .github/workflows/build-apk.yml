@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -31,17 +34,23 @@ jobs:
           npm install -D @capacitor/cli@^9
 
       - name: Собираем веб-версию
+        env:
+          VITE_APP_VERSION: 1.0.${{ github.run_number }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Создаём Android-проект и синхронизируем
+      - name: Создаём Android-проект, прописываем версию и права
+        env:
+          APP_VERSION: 1.0.${{ github.run_number }}
+          APP_VERSION_CODE: ${{ github.run_number }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           node -e '
             const fs = require("fs");
-            const p = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(p, "utf8");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
             const perms = [
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.SCHEDULE_EXACT_ALARM",
@@ -54,9 +63,23 @@ jobs:
                 xml = xml.replace("<application", `    <uses-permission android:name="${perm}" />\n\n    <application`);
               }
             }
-            fs.writeFileSync(p, xml);
+            fs.writeFileSync(manifestPath, xml);
+
+            const gradlePath = "android/app/build.gradle";
+            if (fs.existsSync(gradlePath)) {
+              let gradle = fs.readFileSync(gradlePath, "utf8");
+              gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${process.env.APP_VERSION_CODE}`);
+              gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${process.env.APP_VERSION}"`);
+              fs.writeFileSync(gradlePath, gradle);
+            }
           '
           npx cap sync android
+
+      - name: Восстанавливаем ключ подписи debug APK (чтобы обновления ставились поверх старой версии)
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
 
       - name: Собираем APK файл
         run: |
@@ -65,8 +88,24 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Выгружаем готовый APK
+      - name: Выгружаем готовый APK в артефакты сборки
         uses: actions/upload-artifact@v7
         with:
           name: zabota-o-zdorovie-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Публикуем релиз с APK на GitHub (для проверки обновлений в приложении)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: 1.0.${{ github.run_number }}
+        run: |
+          APK_FILE="zabota-o-zdorovie-v${APP_VERSION}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "${APK_FILE}"
+          if gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
+            gh release upload "v${APP_VERSION}" "${APK_FILE}" --clobber
+          else
+            gh release create "v${APP_VERSION}" "${APK_FILE}" \
+              --title "Версия ${APP_VERSION}" \
+              --notes "Автоматическая сборка Android APK (сборка #${{ github.run_number }})." \
+              --latest
+          fi

@@ -46,7 +46,13 @@ jobs:
         env:
           APP_VERSION: 1.0.${{ github.run_number }}
           APP_VERSION_CODE: ${{ github.run_number }}
+          SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          if [ -n "$SECRET_KEYSTORE_B64" ]; then
+            echo "HAS_KEYSTORE_SECRET=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_KEYSTORE_SECRET=false" >> "$GITHUB_ENV"
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -54,9 +60,7 @@ jobs:
           npx cap sync android
 
       - name: Кэшируем запасной release-ключ (если не задан GitHub Secret ANDROID_KEYSTORE_BASE64)
-        if: ${{ env.HAS_KEYSTORE_SECRET != 'true' }}
-        env:
-          HAS_KEYSTORE_SECRET: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: env.HAS_KEYSTORE_SECRET != 'true'
         uses: actions/cache@v6
         with:
           path: .release-keystore

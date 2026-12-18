@@ -1,0 +1,30 @@
+services:
+  # 1. Сервер пуш-уведомлений для айфона («Забота о здоровье»)
+  zabota-push:
+    build: .
+    container_name: zabota-push
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - VAPID_SUBJECT=mailto:s.agafonov@e1.ru
+    volumes:
+      - ./data:/app/data
+
+  # 2. (Опционально) n8n на том же сервере
+  # Раскомментируйте, если хотите запускать n8n прямо здесь:
+  # n8n:
+  #   image: docker.n8n.io/n8nio/n8n
+  #   container_name: n8n
+  #   restart: unless-stopped
+  #   ports:
+  #     - "5678:5678"
+  #   environment:
+  #     - N8N_HOST=0.0.0.0
+  #     - N8N_PORT=5678
+  #     - N8N_PROTOCOL=https
+  #     - NODE_ENV=production
+  #     - WEBHOOK_URL=https://n8n.your-domain.ru/
+  #   volumes:
+  #     - ./n8n_data:/home/node/.n8n

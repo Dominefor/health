@@ -9,6 +9,9 @@ import {
   generateVapidKeyPair,
   runScheduledPushDispatch,
   selectDueAlarms,
+  getSubscriptionDeviceIds,
+  addDeviceToIndex,
+  removeDeviceFromIndex,
 } from './worker.js';
 
 async function hmacSha256(keyBytes: Uint8Array, dataBytes: Uint8Array): Promise<Uint8Array> {
@@ -222,3 +225,45 @@ test('runScheduledPushDispatch sends once and deduplicates across consecutive cr
     globalThis.fetch = origFetch;
   }
 });
+
+test('sub_index operates with 0 list calls on subsequent reads and manages devices properly', async () => {
+  const store = new Map<string, string>();
+  let listCalls = 0;
+  const mockKv = {
+    async get(key: string, type?: string) {
+      const val = store.get(key);
+      if (val === undefined) return null;
+      return type === 'json' ? JSON.parse(val) : val;
+    },
+    async put(key: string, value: string) {
+      store.set(key, String(value));
+    },
+    async delete(key: string) {
+      store.delete(key);
+    },
+    async list() {
+      listCalls++;
+      return { keys: [], list_complete: true };
+    },
+  };
+
+  // Pre-seed index as would happen on subscribe
+  await addDeviceToIndex(mockKv as any, 'iphone_user_1');
+  assert.equal(listCalls, 1); // Only 1 migration list when index is empty
+
+  // Subsequent lookups and additions do NOT call list
+  const ids1 = await getSubscriptionDeviceIds(mockKv as any);
+  assert.deepEqual(ids1, ['iphone_user_1']);
+  assert.equal(listCalls, 1); // Still 1!
+
+  await addDeviceToIndex(mockKv as any, 'iphone_user_2');
+  const ids2 = await getSubscriptionDeviceIds(mockKv as any);
+  assert.deepEqual(ids2, ['iphone_user_1', 'iphone_user_2']);
+  assert.equal(listCalls, 1); // Still 1! 0 list calls for routine operations
+
+  await removeDeviceFromIndex(mockKv as any, 'iphone_user_1');
+  const ids3 = await getSubscriptionDeviceIds(mockKv as any);
+  assert.deepEqual(ids3, ['iphone_user_2']);
+  assert.equal(listCalls, 1); // Still 1!
+});
+

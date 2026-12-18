@@ -12,6 +12,7 @@
 const VAPID_KV_KEY = '__vapid_keys_v1__';
 const DEFAULT_VAPID_SUBJECT = 'mailto:s.agafonov@e1.ru';
 const SUB_PREFIX = 'sub:';
+const SUB_INDEX_KEY = '__sub_index_v1__';
 const SENT_PREFIX = 'sent:';
 const SUBSCRIPTION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 дней
 const SENT_DEDUP_TTL_SECONDS = 60 * 60 * 48; // 48 часов
@@ -299,11 +300,41 @@ async function listAllSubscriptionKeys(kv) {
   do {
     const res = await kv.list({ prefix: SUB_PREFIX, cursor });
     for (const item of res.keys) {
-      keys.push(item.name);
+      if (item.name !== SUB_INDEX_KEY) {
+        keys.push(item.name);
+      }
     }
     cursor = res.list_complete ? undefined : res.cursor;
   } while (cursor);
   return keys;
+}
+
+export async function getSubscriptionDeviceIds(kv) {
+  const index = await kv.get(SUB_INDEX_KEY, 'json');
+  if (Array.isArray(index)) {
+    return index;
+  }
+  // Однократный переход: при первом запуске строим индекс из существующих ключей
+  const keys = await listAllSubscriptionKeys(kv);
+  const ids = keys.map((k) => k.replace(SUB_PREFIX, '')).filter(Boolean);
+  await kv.put(SUB_INDEX_KEY, JSON.stringify(ids));
+  return ids;
+}
+
+export async function addDeviceToIndex(kv, deviceId) {
+  const ids = await getSubscriptionDeviceIds(kv);
+  if (!ids.includes(deviceId)) {
+    ids.push(deviceId);
+    await kv.put(SUB_INDEX_KEY, JSON.stringify(ids));
+  }
+}
+
+export async function removeDeviceFromIndex(kv, deviceId) {
+  const ids = await getSubscriptionDeviceIds(kv);
+  const next = ids.filter((id) => id !== deviceId);
+  if (next.length !== ids.length) {
+    await kv.put(SUB_INDEX_KEY, JSON.stringify(next));
+  }
 }
 
 export async function runScheduledPushDispatch(env, nowMs = Date.now()) {
@@ -313,14 +344,20 @@ export async function runScheduledPushDispatch(env, nowMs = Date.now()) {
 
   const vapidKeys = await getOrCreateVapidKeys(env);
   const subject = env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT;
-  const subKeys = await listAllSubscriptionKeys(env.ZABOTA_KV);
+  const deviceIds = await getSubscriptionDeviceIds(env.ZABOTA_KV);
 
   let sent = 0;
   let expiredRemoved = 0;
 
-  for (const subKey of subKeys) {
+  for (const deviceId of deviceIds) {
+    const subKey = `${SUB_PREFIX}${deviceId}`;
     const record = await env.ZABOTA_KV.get(subKey, 'json');
-    if (!record?.subscription?.endpoint) continue;
+    if (!record?.subscription?.endpoint) {
+      if (!record) {
+        await removeDeviceFromIndex(env.ZABOTA_KV, deviceId);
+      }
+      continue;
+    }
 
     const due = selectDueAlarms(record.alarms, nowMs);
     for (const alarm of due) {
@@ -342,6 +379,7 @@ export async function runScheduledPushDispatch(env, nowMs = Date.now()) {
 
       if (pushRes.status === 404 || pushRes.status === 410) {
         await env.ZABOTA_KV.delete(subKey);
+        await removeDeviceFromIndex(env.ZABOTA_KV, deviceId);
         expiredRemoved++;
         break;
       }
@@ -356,7 +394,7 @@ export async function runScheduledPushDispatch(env, nowMs = Date.now()) {
   }
 
   return {
-    checked: subKeys.length,
+    checked: deviceIds.length,
     sent,
     expiredRemoved,
   };
@@ -419,6 +457,7 @@ export default {
           }),
           { expirationTtl: SUBSCRIPTION_TTL_SECONDS }
         );
+        await addDeviceToIndex(env.ZABOTA_KV, deviceId);
 
         return jsonResponse({
           ok: true,
@@ -433,6 +472,7 @@ export default {
           return jsonResponse({ ok: false, error: 'deviceId required' }, 400);
         }
         await env.ZABOTA_KV.delete(`${SUB_PREFIX}${deviceId}`);
+        await removeDeviceFromIndex(env.ZABOTA_KV, deviceId);
         return jsonResponse({ ok: true });
       }
 

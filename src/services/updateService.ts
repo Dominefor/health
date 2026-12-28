@@ -2,6 +2,8 @@ import { Capacitor, WebView } from '@capacitor/core';
 import { MedAlarm } from '../plugins/medAlarm';
 import {
   evaluateUpdateRelease,
+  getLatestApkDownloadUrl,
+  isAndroidDevice,
   type GitHubReleaseResponse,
   type UpdateCheckResult,
 } from '../utils/versionUtils';
@@ -10,6 +12,13 @@ export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || '1.0.0';
 export const GITHUB_REPO: string = import.meta.env.VITE_GITHUB_REPO || 'Dominefor/health';
 export const NATIVE_SCHEMA_VERSION: number =
   Number.parseInt(import.meta.env.VITE_NATIVE_SCHEMA || '1', 10) || 1;
+export const LATEST_APK_URL: string = getLatestApkDownloadUrl(GITHUB_REPO);
+
+export function isAndroidClient(): boolean {
+  const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return isAndroidDevice(ua, isNativeAndroid);
+}
 
 export type UpdateCheckOutcome =
   | { ok: true; result: UpdateCheckResult }

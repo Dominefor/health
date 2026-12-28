@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   compareVersions,
   evaluateUpdateRelease,
+  getLatestApkDownloadUrl,
+  isAndroidDevice,
   normalizeVersion,
   selectApkReleaseAsset,
   selectWebOtaAsset,
@@ -113,4 +115,29 @@ test('evaluateUpdateRelease detects light OTA when nativeSchema matches, and req
     assets: [{ name: 'source.zip', browser_download_url: 'https://example.com/s.zip', size: 1000 }],
   });
   assert.equal(noApk.status, 'no_apk_asset');
+});
+
+test('isAndroidDevice and getLatestApkDownloadUrl handle platforms and repo URLs cleanly', () => {
+  assert.equal(
+    isAndroidDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36', false),
+    true
+  );
+  assert.equal(isAndroidDevice('SomeUnknownUA', true), true);
+  assert.equal(
+    isAndroidDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', false),
+    false
+  );
+  assert.equal(
+    isAndroidDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', false),
+    false
+  );
+
+  assert.equal(
+    getLatestApkDownloadUrl('Dominefor/health'),
+    'https://github.com/Dominefor/health/releases/latest/download/zabota.apk'
+  );
+  assert.equal(
+    getLatestApkDownloadUrl('https://github.com/Dominefor/health///'),
+    'https://github.com/Dominefor/health/releases/latest/download/zabota.apk'
+  );
 });

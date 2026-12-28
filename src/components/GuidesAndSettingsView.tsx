@@ -32,6 +32,8 @@ import {
   checkLatestGitHubUpdate,
   checkWebPwaUpdate,
   GITHUB_REPO,
+  isAndroidClient,
+  LATEST_APK_URL,
   type UpdateCheckOutcome,
   type WebPwaUpdateStatus,
 } from '../services/updateService';
@@ -1077,6 +1079,30 @@ export function GuidesAndSettingsView({
                     : 'Проверить обновление'}
                 </span>
               </button>
+
+              {isAndroidClient() &&
+                !(
+                  updateOutcome?.ok &&
+                  updateOutcome.result.status === 'update_available' &&
+                  updateOutcome.result.apkUrl
+                ) && (
+                  <div className="space-y-1.5">
+                    <a
+                      href={LATEST_APK_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download="zabota.apk"
+                      className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Download size={18} aria-hidden="true" />
+                      <span>Скачать последний zabota.apk</span>
+                    </a>
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      Прямая ссылка на свежий установочный файл с GitHub — подходит для установки
+                      поверх старой версии (данные сохраняются).
+                    </p>
+                  </div>
+                )}
 
               {!isNativePlatform() && webPwaOutcome && (
                 <div

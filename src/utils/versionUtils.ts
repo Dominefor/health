@@ -154,3 +154,13 @@ export function evaluateUpdateRelease(
     notes: release.body,
   };
 }
+
+export function isAndroidDevice(userAgent: string = '', isNativeAndroid: boolean = false): boolean {
+  if (isNativeAndroid) return true;
+  return /android/i.test(userAgent);
+}
+
+export function getLatestApkDownloadUrl(repo: string): string {
+  const cleanRepo = repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+  return `https://github.com/${cleanRepo}/releases/latest/download/zabota.apk`;
+}

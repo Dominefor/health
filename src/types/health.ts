@@ -115,8 +115,12 @@ export interface PersonalNote {
   isDemo?: boolean;
 }
 
+export type UserGender = 'female' | 'male';
+
 export interface UserProfile {
-  addressName: string; // e.g., "Валентина Ивановна"
+  addressName: string; // e.g., "Валентина Ивановна" or "Иван Петрович"
+  gender: UserGender;
+  stockTrackingEnabled: boolean;
   theme: ThemeMode;
   fontSize: FontSizeMode;
   soundEnabled: boolean;

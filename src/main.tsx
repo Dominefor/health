@@ -11,5 +11,23 @@ if (!Capacitor.isNativePlatform() && typeof navigator !== 'undefined' && 'servic
     .catch(() => {});
 }
 
+if (typeof document !== 'undefined') {
+  const preventPinchGesture = (event: Event) => {
+    event.preventDefault();
+  };
+  document.addEventListener('gesturestart', preventPinchGesture, { passive: false });
+  document.addEventListener('gesturechange', preventPinchGesture, { passive: false });
+  document.addEventListener('gestureend', preventPinchGesture, { passive: false });
+  document.addEventListener(
+    'touchmove',
+    (event: TouchEvent) => {
+      if (event.touches.length > 1) {
+        event.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+}
+
 createRoot(document.getElementById('root')!).render(<App />);
 

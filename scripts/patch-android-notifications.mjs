@@ -264,7 +264,9 @@ public final class MedAlarmHelper {
                 takenIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
-            builder.addAction(0, "Выпила", takenPi);
+            String takenLabel = item.optString("takenActionLabel", "Выпила");
+            if (takenLabel.isEmpty()) takenLabel = "Выпила";
+            builder.addAction(0, takenLabel, takenPi);
 
             Intent snoozeIntent = new Intent(ctx, MedAlarmActionReceiver.class);
             snoozeIntent.setPackage(ctx.getPackageName());

@@ -4,7 +4,7 @@ import { addMinutesToTime, toTimeHHMM } from '../utils/dateUtils';
 import { makeDoseKey } from '../utils/scheduleEngine';
 
 export const STORAGE_KEY = 'zabota_med_assistant_v1';
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export function loadAppData(): AppData {
   try {
@@ -32,10 +32,17 @@ export function saveAppData(data: AppData): void {
 
 export function migrateAppData(raw: Partial<AppData>): AppData {
   const fallback = createInitialSeedData();
+  const rawSchemaVersion = typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 1;
+  const stockTrackingEnabled =
+    rawSchemaVersion >= 2 ? raw.profile?.stockTrackingEnabled === true : false;
+  const gender = raw.profile?.gender === 'male' ? 'male' : 'female';
+
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     profile: {
       addressName: raw.profile?.addressName || fallback.profile.addressName,
+      gender,
+      stockTrackingEnabled,
       theme: raw.profile?.theme === 'dark' ? 'dark' : 'light',
       fontSize:
         raw.profile?.fontSize === 'normal' ||

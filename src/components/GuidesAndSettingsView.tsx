@@ -41,9 +41,11 @@ import type {
   FontSizeMode,
   PersonalNote,
   ThemeMode,
+  UserGender,
   UserProfile,
 } from '../types/health';
 import { toISODate } from '../utils/dateUtils';
+import { getGenderCopy } from '../utils/genderUtils';
 
 interface GuidesAndSettingsViewProps {
   data: AppData;
@@ -122,6 +124,7 @@ export function GuidesAndSettingsView({
     return () => window.clearTimeout(id);
   }, [testCountdown]);
 
+  const copy = getGenderCopy(data.profile.gender);
   const hasDemoItems =
     data.medications.some((m) => m.isDemo) ||
     data.vitals.some((v) => v.isDemo) ||
@@ -563,9 +566,69 @@ export function GuidesAndSettingsView({
                 type="text"
                 value={data.profile.addressName}
                 onChange={(e) => onUpdateProfile({ addressName: e.target.value })}
-                placeholder="Валентина Ивановна"
+                placeholder={copy.addressNamePlaceholder}
                 className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-base"
               />
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Обращение (пол)
+              </p>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Выбор пола">
+                {(
+                  [
+                    { id: 'female', label: 'Женский («Выпила»)' },
+                    { id: 'male', label: 'Мужской («Выпил»)' },
+                  ] as Array<{ id: UserGender; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={data.profile.gender === opt.id}
+                    onClick={() => onUpdateProfile({ gender: opt.id })}
+                    className={`min-h-[48px] px-3 py-2 rounded-2xl border text-sm font-semibold text-center leading-snug transition-colors ${
+                      data.profile.gender === opt.id
+                        ? 'bg-[var(--accent-sage)] text-[#FAF7F2] border-[var(--accent-sage)]'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Влияет на текст кнопок («Выпила» / «Выпил») и подсказки в уведомлениях.
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-base font-semibold text-[var(--text-primary)]">
+                  Учёт количества таблеток
+                </p>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Показывать остатки в аптечке, кнопки пополнения и напоминания о покупке
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(data.profile.stockTrackingEnabled)}
+                aria-label="Учёт количества таблеток и напоминания о покупке"
+                onClick={() =>
+                  onUpdateProfile({
+                    stockTrackingEnabled: !data.profile.stockTrackingEnabled,
+                  })
+                }
+                className={`w-full sm:w-auto min-h-[48px] min-w-[96px] px-4 rounded-2xl font-semibold text-sm shrink-0 transition-colors ${
+                  data.profile.stockTrackingEnabled
+                    ? 'bg-[var(--accent-sage)] text-[#FAF7F2]'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {data.profile.stockTrackingEnabled ? 'Включён' : 'Выкл.'}
+              </button>
             </div>
 
             <div className="space-y-2">
@@ -687,7 +750,7 @@ export function GuidesAndSettingsView({
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <p className="text-base font-semibold text-[var(--text-primary)]">
-                      Повторять, если не отмечено «Выпила»
+                      {copy.repeatIfNotTakenLabel}
                     </p>
                     <p className="text-sm text-[var(--text-secondary)]">
                       Уведомление остаётся закреплённым и повторяется, пока вы не подтвердите приём

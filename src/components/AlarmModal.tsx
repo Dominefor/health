@@ -1,8 +1,11 @@
 import { BellRing, Check, Clock, X } from 'lucide-react';
 import type { ActiveAlarmPayload } from '../services/notificationService';
+import type { UserGender } from '../types/health';
+import { getGenderCopy } from '../utils/genderUtils';
 
 interface AlarmModalProps {
   alarm: ActiveAlarmPayload;
+  gender?: UserGender;
   repeatRemindersEnabled?: boolean;
   repeatIntervalMinutes?: number;
   onTaken: (alarm: ActiveAlarmPayload) => void;
@@ -12,6 +15,7 @@ interface AlarmModalProps {
 
 export function AlarmModal({
   alarm,
+  gender = 'female',
   repeatRemindersEnabled = true,
   repeatIntervalMinutes = 10,
   onTaken,
@@ -19,15 +23,16 @@ export function AlarmModal({
   onDismiss,
 }: AlarmModalProps) {
   const isRepeat = (alarm.repeatAttempt ?? 0) > 0 && (alarm.totalRepeats ?? 0) > 0;
+  const copy = getGenderCopy(gender);
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="alarm-modal-title"
     >
-      <div className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border-2 border-[var(--accent-terracotta-warm)] p-6 space-y-5">
+      <div className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border-2 border-[var(--accent-terracotta-warm)] p-5 sm:p-6 space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -66,8 +71,7 @@ export function AlarmModal({
 
         {!alarm.isTest && repeatRemindersEnabled && (
           <p className="text-sm text-[var(--text-secondary)] rounded-2xl bg-[var(--accent-terracotta-soft)]/70 p-3.5 leading-snug">
-            Если закрыть окно без отметки «Выпила», приложение напомнит ещё раз через{' '}
-            {repeatIntervalMinutes} мин.
+            {copy.alarmRepeatHint(repeatIntervalMinutes)}
           </p>
         )}
 
@@ -87,7 +91,7 @@ export function AlarmModal({
               className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[var(--accent-sage)] hover:bg-[var(--accent-sage-hover)] text-[#FAF7F2] font-semibold text-base inline-flex items-center justify-center gap-2"
             >
               <Check size={20} />
-              <span>Выпила</span>
+              <span>{copy.takenButton}</span>
             </button>
             <button
               type="button"

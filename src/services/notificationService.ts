@@ -32,6 +32,7 @@ export interface SyncScheduleOptions {
   repeatRemindersEnabled: boolean;
   repeatIntervalMinutes: number;
   repeatMaxCount: number;
+  takenActionLabel?: string;
 }
 
 export interface NotificationPermissionReport {
@@ -545,6 +546,7 @@ class NotificationService {
           ongoing: options.repeatRemindersEnabled,
           autoCancel: !options.repeatRemindersEnabled,
           silent: !options.soundEnabled,
+          takenActionLabel: options.takenActionLabel || 'Выпила',
         }));
 
         const clearDoseKeys = Array.from(new Set([...resolvedDoseKeys, ...snoozedDoseKeys]));

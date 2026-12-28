@@ -16,6 +16,7 @@ import {
 import {
   clearDemoItems,
   markDoseTaken,
+  migrateAppData,
   refillMedicationStock,
   snoozeDose,
   undoDoseTaken,
@@ -254,4 +255,43 @@ test('calendar adherence summary, month analytics, doctor report, and backup val
   assert.equal(cleared.medications.length, 0);
   assert.equal(cleared.vitals.length, 0);
   assert.equal(cleared.personalNotes.length, 0);
+});
+
+test('migrateAppData disables stock tracking on v1 upgrades and preserves explicit v2 settings', () => {
+  const freshSeed = createInitialSeedData(new Date(2026, 11, 16, 9, 0, 0));
+  assert.equal(freshSeed.schemaVersion, 2);
+  assert.equal(freshSeed.profile.stockTrackingEnabled, false);
+  assert.equal(freshSeed.profile.gender, 'female');
+
+  const upgradedFromV1 = migrateAppData({
+    schemaVersion: 1,
+    profile: {
+      ...freshSeed.profile,
+      stockTrackingEnabled: true,
+      gender: undefined as unknown as 'female',
+    },
+    medications: [],
+    doseLogs: [],
+    vitals: [],
+    personalNotes: [],
+  });
+  assert.equal(upgradedFromV1.schemaVersion, 2);
+  assert.equal(upgradedFromV1.profile.stockTrackingEnabled, false);
+  assert.equal(upgradedFromV1.profile.gender, 'female');
+
+  const preservedV2 = migrateAppData({
+    schemaVersion: 2,
+    profile: {
+      ...freshSeed.profile,
+      stockTrackingEnabled: true,
+      gender: 'male',
+    },
+    medications: [],
+    doseLogs: [],
+    vitals: [],
+    personalNotes: [],
+  });
+  assert.equal(preservedV2.schemaVersion, 2);
+  assert.equal(preservedV2.profile.stockTrackingEnabled, true);
+  assert.equal(preservedV2.profile.gender, 'male');
 });

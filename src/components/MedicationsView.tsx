@@ -22,6 +22,7 @@ import { MedicationFormModal } from './MedicationFormModal';
 
 interface MedicationsViewProps {
   medications: Medication[];
+  stockTrackingEnabled: boolean;
   onSaveMedication: (med: Medication) => void;
   onDeleteMedication: (id: string) => void;
   onRefillStock: (id: string, amount: number) => void;
@@ -29,6 +30,7 @@ interface MedicationsViewProps {
 
 export function MedicationsView({
   medications,
+  stockTrackingEnabled,
   onSaveMedication,
   onDeleteMedication,
   onRefillStock,
@@ -53,7 +55,9 @@ export function MedicationsView({
             Моя аптечка
           </h1>
           <p className="mt-1 text-base text-[var(--text-secondary)]">
-            Назначения, расписание приёма и учёт остатка препаратов
+            {stockTrackingEnabled
+              ? 'Назначения, расписание приёма и учёт остатка препаратов'
+              : 'Назначения и расписание приёма препаратов'}
           </p>
         </div>
 
@@ -94,7 +98,9 @@ export function MedicationsView({
           </p>
           <p className="mt-2 text-base text-[var(--text-secondary)]">
             {activeMeds.length === 0
-              ? 'Нажмите «Добавить лекарство», чтобы настроить схему приёма и учёт остатка.'
+              ? stockTrackingEnabled
+                ? 'Нажмите «Добавить лекарство», чтобы настроить схему приёма и учёт остатка.'
+                : 'Нажмите «Добавить лекарство», чтобы настроить схему приёма.'
               : 'Попробуйте изменить строку поиска.'}
           </p>
         </div>
@@ -142,22 +148,24 @@ export function MedicationsView({
                   )}
 
                   {/* Stock indicator */}
-                  <div
-                    className={`rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 ${
-                      low
-                        ? 'bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)]'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {low && <AlertTriangle size={20} className="shrink-0" aria-hidden="true" />}
-                      <span className="text-sm font-semibold tabular-nums">
-                        Остаток: {med.stockCount} шт.
-                        {daysLeft !== null ? ` (хватит ≈ на ${daysLeft} дн.)` : ''}
-                      </span>
+                  {stockTrackingEnabled && (
+                    <div
+                      className={`rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 ${
+                        low
+                          ? 'bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)]'
+                          : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {low && <AlertTriangle size={20} className="shrink-0" aria-hidden="true" />}
+                        <span className="text-sm font-semibold tabular-nums">
+                          Остаток: {med.stockCount} шт.
+                          {daysLeft !== null ? ` (хватит ≈ на ${daysLeft} дн.)` : ''}
+                        </span>
+                      </div>
+                      {low && <span className="text-xs font-bold">Пора пополнить</span>}
                     </div>
-                    {low && <span className="text-xs font-bold">Пора пополнить</span>}
-                  </div>
+                  )}
                 </div>
 
                 {/* Refill & Edit Controls */}
@@ -193,25 +201,29 @@ export function MedicationsView({
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onRefillStock(med.id, med.packSize)}
-                        className="min-h-[48px] px-4 py-2 rounded-2xl bg-[var(--accent-sage-soft)] hover:bg-[var(--accent-sage)]/20 text-[var(--accent-sage)] font-semibold text-sm inline-flex items-center justify-center gap-1.5 text-center leading-snug transition-colors"
-                      >
-                        <PackagePlus size={18} className="shrink-0" aria-hidden="true" />
-                        <span>+ упаковка ({med.packSize} шт.)</span>
-                      </button>
+                      {stockTrackingEnabled && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onRefillStock(med.id, med.packSize)}
+                            className="min-h-[48px] px-4 py-2 rounded-2xl bg-[var(--accent-sage-soft)] hover:bg-[var(--accent-sage)]/20 text-[var(--accent-sage)] font-semibold text-sm inline-flex items-center justify-center gap-1.5 text-center leading-snug transition-colors"
+                          >
+                            <PackagePlus size={18} className="shrink-0" aria-hidden="true" />
+                            <span>+ упаковка ({med.packSize} шт.)</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomRefillId(med.id);
-                          setCustomRefillAmount(String(med.packSize));
-                        }}
-                        className="min-h-[48px] px-3.5 py-2 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-[var(--text-primary)] font-medium text-sm text-center leading-snug transition-colors"
-                      >
-                        Другое число
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomRefillId(med.id);
+                              setCustomRefillAmount(String(med.packSize));
+                            }}
+                            className="min-h-[48px] px-3.5 py-2 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--border-hairline)] text-[var(--text-primary)] font-medium text-sm text-center leading-snug transition-colors"
+                          >
+                            Другое число
+                          </button>
+                        </>
+                      )}
 
                       <button
                         type="button"
@@ -243,6 +255,7 @@ export function MedicationsView({
       {editingMed !== undefined && (
         <MedicationFormModal
           initialMedication={editingMed}
+          stockTrackingEnabled={stockTrackingEnabled}
           onSave={(saved) => {
             onSaveMedication(saved);
             setEditingMed(undefined);

@@ -46,6 +46,9 @@ html {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+  overflow-x: hidden;
 }
 
 html[data-font-scale="normal"] {
@@ -67,7 +70,13 @@ body {
   min-height: 100vh;
   margin: 0;
   overflow-x: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
   transition: background-color 180ms ease, color 180ms ease;
+}
+
+button, a, input, select, textarea {
+  touch-action: manipulation;
 }
 
 h1, h2, h3, h4, p, li {

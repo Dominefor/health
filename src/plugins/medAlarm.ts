@@ -29,6 +29,7 @@ export interface NativeMedAlarmItem {
   ongoing: boolean;
   autoCancel: boolean;
   silent?: boolean;
+  takenActionLabel?: string;
 }
 
 export interface PendingNativeAction {

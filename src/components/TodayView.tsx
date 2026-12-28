@@ -34,6 +34,7 @@ import {
   isLowStock,
 } from '../utils/scheduleEngine';
 import type { NotificationPermissionReport } from '../services/notificationService';
+import { getGenderCopy } from '../utils/genderUtils';
 import { MedicationBadgeIcon } from './MedicationBadgeIcon';
 
 interface TodayViewProps {
@@ -96,7 +97,9 @@ export function TodayView({
   const takenCount = scheduledItems.filter((item) => item.log?.status === 'taken').length;
   const progressPercent = totalCount > 0 ? Math.round((takenCount / totalCount) * 100) : 0;
 
-  const lowStockMeds = medications.filter((m) => isLowStock(m));
+  const stockEnabled = Boolean(profile.stockTrackingEnabled);
+  const copy = getGenderCopy(profile.gender);
+  const lowStockMeds = stockEnabled ? medications.filter((m) => isLowStock(m)) : [];
   const prnMeds = medications.filter((m) => !m.archived && m.schedule.mode === 'prn');
   const prnLogsToday = doseLogs.filter(
     (l) => l.date === selectedDate && l.scheduledTime === 'PRN'
@@ -120,7 +123,7 @@ export function TodayView({
       <section className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight [text-wrap:balance]">
-            {greeting}, {profile.addressName || 'Валентина Ивановна'}
+            {greeting}, {profile.addressName || copy.addressNamePlaceholder}
           </h1>
           <p className="mt-1 text-base text-[var(--text-secondary)]">
             {formatRussianDateFull(selectedDate)}
@@ -598,8 +601,8 @@ export function TodayView({
                     <div className="min-w-0 flex-1">
                       <h3 className="text-lg font-bold text-[var(--text-primary)]">{med.name}</h3>
                       <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                        {med.dosageAmount} {med.dosageUnit} · {MEAL_TIMING_LABELS[med.mealTiming]} ·{' '}
-                        Остаток: {med.stockCount} шт.
+                        {med.dosageAmount} {med.dosageUnit} · {MEAL_TIMING_LABELS[med.mealTiming]}
+                        {stockEnabled ? ` · Остаток: ${med.stockCount} шт.` : ''}
                         {med.isDemo ? ' · Пример' : ''}
                       </p>
                       {med.notes.trim() && (
@@ -661,8 +664,10 @@ export function TodayView({
             </h2>
             <p className="text-base text-[var(--text-secondary)]">
               Препарат <strong>{undoConfirmTarget.medication.name}</strong> (
-              {undoConfirmTarget.scheduledTime}) уже отмечен как принятый. Если отменить отметку,
-              остаток таблеток в аптечке вернётся обратно.
+              {undoConfirmTarget.scheduledTime}) уже отмечен как принятый.
+              {stockEnabled
+                ? ' Если отменить отметку, остаток таблеток в аптечке вернётся обратно.'
+                : ' Вы уверены, что хотите отменить отметку о приёме?'}
             </p>
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <button
@@ -721,7 +726,7 @@ export function TodayView({
                 type="text"
                 value={skipReasonInput}
                 onChange={(e) => setSkipReasonInput(e.target.value)}
-                placeholder="Например: низкий пульс, забыла взять с собой"
+                placeholder={copy.skipReasonPlaceholder}
                 className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-base"
               />
             </div>

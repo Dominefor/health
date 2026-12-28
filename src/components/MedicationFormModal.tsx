@@ -15,6 +15,7 @@ import { MEDICATION_COLOR_MAP, MedicationBadgeIcon } from './MedicationBadgeIcon
 
 interface MedicationFormModalProps {
   initialMedication?: Medication | null;
+  stockTrackingEnabled: boolean;
   onSave: (med: Medication) => void;
   onClose: () => void;
 }
@@ -34,6 +35,7 @@ const ICONS: Array<{ id: MedicationIcon; label: string }> = [
 
 export function MedicationFormModal({
   initialMedication,
+  stockTrackingEnabled,
   onSave,
   onClose,
 }: MedicationFormModalProps) {
@@ -166,7 +168,7 @@ export function MedicationFormModal({
       aria-modal="true"
       aria-labelledby="med-modal-title"
     >
-      <div className="w-full max-w-2xl rounded-t-3xl sm:rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="w-full max-w-2xl rounded-t-3xl sm:rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] max-h-[92dvh] flex flex-col overflow-hidden pb-safe">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border-hairline)]">
           <h2
             id="med-modal-title"
@@ -523,11 +525,12 @@ export function MedicationFormModal({
             )}
           </div>
 
-          {/* Stock & Thresholds */}
-          <div className="space-y-4 pt-2 border-t border-[var(--border-hairline)]">
-            <p className="text-sm font-semibold text-[var(--text-primary)]">
-              Учёт остатка в аптечке
-            </p>
+          {/* Stock & Thresholds (shown only when stock tracking is enabled in settings) */}
+          {stockTrackingEnabled && (
+            <div className="space-y-4 pt-2 border-t border-[var(--border-hairline)]">
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Учёт остатка в аптечке
+              </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label
@@ -614,7 +617,8 @@ export function MedicationFormModal({
                 className="w-full sm:w-48 min-h-[48px] px-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-base"
               />
             </div>
-          </div>
+            </div>
+          )}
 
           {/* Notes */}
           <div>

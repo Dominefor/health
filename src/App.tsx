@@ -38,6 +38,7 @@ import {
   snoozeDose,
   undoDoseTaken,
 } from './services/storageService';
+import { getGenderCopy } from './utils/genderUtils';
 import type {
   AppData,
   AppTab,
@@ -74,6 +75,7 @@ export default function App() {
   });
   const latestDataRef = useRef(data);
   latestDataRef.current = data;
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   // Persist to localStorage & sync DOM theme / font scale / Android SystemBars style
   useEffect(() => {
@@ -124,6 +126,7 @@ export default function App() {
         repeatRemindersEnabled: current.profile.repeatRemindersEnabled,
         repeatIntervalMinutes: current.profile.repeatIntervalMinutes,
         repeatMaxCount: current.profile.repeatMaxCount,
+        takenActionLabel: getGenderCopy(current.profile.gender).takenButton,
       });
       await syncWebPushSchedule(current.medications, current.doseLogs, {
         repeatRemindersEnabled: current.profile.repeatRemindersEnabled,
@@ -189,6 +192,7 @@ export default function App() {
         repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
         repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
         repeatMaxCount: data.profile.repeatMaxCount,
+        takenActionLabel: getGenderCopy(data.profile.gender).takenButton,
       })
       .then(() => notificationService.checkPermissionsAndHealth())
       .then((report) => setPermReport(report))
@@ -207,6 +211,7 @@ export default function App() {
     data.profile.repeatRemindersEnabled,
     data.profile.repeatIntervalMinutes,
     data.profile.repeatMaxCount,
+    data.profile.gender,
   ]);
 
   const resyncAndRefreshReport = async (report: NotificationPermissionReport) => {
@@ -217,6 +222,7 @@ export default function App() {
       repeatRemindersEnabled: data.profile.repeatRemindersEnabled,
       repeatIntervalMinutes: data.profile.repeatIntervalMinutes,
       repeatMaxCount: data.profile.repeatMaxCount,
+      takenActionLabel: getGenderCopy(data.profile.gender).takenButton,
     });
     const refreshed = await notificationService.checkPermissionsAndHealth();
     setPermReport(refreshed);
@@ -296,8 +302,49 @@ export default function App() {
     data.vitals.some((v) => v.isDemo) ||
     data.personalNotes.some((n) => n.isDemo);
 
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    if (showOnboarding || activeAlarm) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'input, textarea, select, [data-no-swipe], .overflow-x-auto, [role="dialog"], [role="alertdialog"]'
+      )
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    if (showOnboarding || activeAlarm) return;
+
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+    const idx = NAV_TABS.findIndex((t) => t.id === activeTab);
+    if (idx === -1) return;
+    const nextIdx = dx < 0 ? idx + 1 : idx - 1;
+    if (nextIdx >= 0 && nextIdx < NAV_TABS.length) {
+      setActiveTab(NAV_TABS[nextIdx].id);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-x-clip">
       {/* Sticky Compact Top Bar (pt-safe wraps fixed-height row so safe area never crushes buttons) */}
       <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-card)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] no-print">
         <div className="h-[56px] lg:h-[64px] px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2">
@@ -405,7 +452,11 @@ export default function App() {
         </aside>
 
         {/* Active View Content */}
-        <main className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(96px+env(safe-area-inset-bottom,0px))] lg:pb-10">
+        <main
+          className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(96px+env(safe-area-inset-bottom,0px))] lg:pb-10"
+          onTouchStart={handleMainTouchStart}
+          onTouchEnd={handleMainTouchEnd}
+        >
           {activeTab === 'today' && (
             <TodayView
               profile={data.profile}
@@ -452,6 +503,7 @@ export default function App() {
           {activeTab === 'meds' && (
             <MedicationsView
               medications={data.medications}
+              stockTrackingEnabled={Boolean(data.profile.stockTrackingEnabled)}
               onSaveMedication={handleSaveMedication}
               onDeleteMedication={handleDeleteMedication}
               onRefillStock={(id, amount) =>
@@ -557,6 +609,7 @@ export default function App() {
       {activeAlarm && (
         <AlarmModal
           alarm={activeAlarm}
+          gender={data.profile.gender}
           repeatRemindersEnabled={data.profile.repeatRemindersEnabled}
           repeatIntervalMinutes={data.profile.repeatIntervalMinutes}
           onTaken={(alarm) => {

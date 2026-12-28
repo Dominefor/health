@@ -6,9 +6,11 @@ export function createInitialSeedData(now: Date = new Date()): AppData {
   const startMonth = addDays(today, -3);
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     profile: {
       addressName: 'Валентина Ивановна',
+      gender: 'female',
+      stockTrackingEnabled: false,
       theme: 'light',
       fontSize: 'large',
       soundEnabled: true,
